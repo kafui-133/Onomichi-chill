@@ -1106,19 +1106,20 @@ export const PLACES = [
   // 校門の前（校庭の長い向きの端の道）から、校庭と校舎を見る
   placeAt('土堂小学校', SCHOOL.x + SCHOOL.ux * (SCHOOL.hl + 6), SCHOOL.z + SCHOOL.uz * (SCHOOL.hl + 6), SCHOOL.x - SCHOOL.ux * 10, SCHOOL.z - SCHOOL.uz * 10),
   placeNear('千光寺', '千光寺'),
-  placeAt('ロープウェイ山頂駅', ROPEWAY_STOPS.top.x, ROPEWAY_STOPS.top.z, ROPEWAY.top.x, ROPEWAY.top.z),
+  placeAt('ロープウェイ山頂駅', ROPEWAY.top.x + 14.5, ROPEWAY.top.z - 10.5, ROPEWAY.top.x, ROPEWAY.top.z),   // 駅舎ぜんたいが見えるところ（乗り場から20m以内）
   { ...placeAt('千光寺山 頂上（展望台）', SUMMIT.x, SUMMIT.z, 0, -600), id: 'summit' },
   placeNear('天寧寺 三重塔', '天寧寺三重塔'),
   placeOnRoad('猫の細道', '猫の細道', 0.5),
   placeNear('艮神社', '艮神社'),
-  placeAt('ロープウェイ山麓駅', ROPEWAY_STOPS.base.x, ROPEWAY_STOPS.base.z, ROPEWAY.base.x, ROPEWAY.base.z),
+  placeAt('ロープウェイ山麓駅', ROPEWAY.base.x + 14, ROPEWAY.base.z - 4.7, ROPEWAY.base.x, ROPEWAY.base.z),
   placeOnRoad('本町センター街', '本町センター街', 0.5),
   placeOnRoad('尾道ラーメン 汐', '本町センター街', 0.52),
   placeOnRoad('パン 潮風', '中商店街', 0.44),
   placeOnRoad('桂馬蒲鉾', '本町センター街', 0.3),
   placeOnRoad('おやつのウミネコ', '本町センター街', 0.4),
   placeOnRoad('尾道マロン珈琲', '一番街', 0.3),
-  ...STREET_SHOPS.map((sh) => ({ id: sh.name, name: sh.name, x: sh.standX, z: sh.standZ, yaw: Math.atan2(sh.nx, sh.nz) })),
+  // ひとつ建ちの店：道を少し進んだところから、ななめに店先を見る
+  ...STREET_SHOPS.map((sh) => placeAt(sh.name, sh.standX - Math.cos(sh.ang) * 4.6, sh.standZ - Math.sin(sh.ang) * 4.6, sh.fx, sh.fz)),
   placeOnRoad('中商店街', '中商店街', 0.5),
   placeOnRoad('一番街', '一番街', 0.5),
   placeNear('尾道駅前', 'JR尾道駅', 40),

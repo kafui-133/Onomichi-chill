@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, glowTexture, seededRandom, speckle } from './util.js';
 import { quality } from './quality.js';
 import { buildPerson, geos as personGeos } from './people.js';
-import { lam, buildSignAtlas, buildRetroSignAtlas, buildShopInteriorAtlas, SHOP_INTERIOR_KINDS, labelTexture, QuadBatch, instancedBoxes, instancedChunks } from './townKit.js';
+import { lam, buildSignAtlas, buildRetroSignAtlas, buildShopInteriorAtlas, SHOP_INTERIOR_KINDS, labelTexture, QuadBatch, instancedBoxes, instancedChunks, windowMaterial, boxWallMaterial, grassTexture, shopGlass, shopWindowTexture } from './townKit.js';
 import {
   DATA, SEA_Y, BOUNDS, terrainY, groundY, surfaceY, addTread, addSolid, inSolid, walkable, ROADS, OTHER_ROADS, ARCADE_ROADS, nearAnyRoad, samplePath, roadLength, pointAlong,
   STREET_SHOPS, demAt, ALLEYS, COAST, distToCoast, straitAt, RAILS, CROSSINGS, TRAIN_TRACKS, ROPEWAY, SUMMIT, BENCHES, FERRY_ROUTES, POIS, onOnomichiSide, nearestRoad, inBuilding,
@@ -1044,6 +1044,8 @@ export class Town {
     const roofTb = new TriBatch();   // 瓦屋根（瓦の列のテクスチャをくり返して貼る）
     const maxHouseWin = Math.round(14000 * quality.s.people);
     const maxFacade = Math.round(16000 * quality.s.people);
+    let facadeCount = 0;
+    const lateR = seededRandom('late-facade');   // 窓の数が上限をこえたあとの建物用（町の並びを決める乱数 this.r を動かさない）
     let tb = tbTown;
     // 駅舎（いちばん大きい駅の輪郭）は、Blender のモデルに差しかえられるよう別にまとめる
     const polyOf = (b) => { const a = []; for (let k = 0; k < b.p.length; k += 2) a.push([b.p[k], b.p[k + 1]]); return a; };
@@ -1141,7 +1143,9 @@ export class Town {
       }
       // 3階以上の建物（海沿いのマンションやビル）：各階の窓の列と、海側のベランダ
       if (schoolB) (this.schoolBlds = this.schoolBlds || []).push({ poly, yMin, top, gym });
-      if (!station && !templeHall && !schoolB && top - yMin >= 7.5 && area >= 60 && facadeWin.length < maxFacade) {
+      if (!station && !templeHall && !schoolB && top - yMin >= 7.5 && area >= 60) {
+        // 窓は板1枚ずつと軽いので、どの建物にもつける（以前は上限をこえると、窓のない壁だけの建物になっていた）
+        const r = facadeCount < maxFacade ? this.r : lateR;
         const ccw = signedArea(poly) > 0;
         const balcony = r() < 0.5;
         for (let i = 0; i < poly.length; i++) {
@@ -1167,7 +1171,10 @@ export class Town {
             if (shop && fy < yMin + 3) continue;
             for (let k = 0; k < n; k++) {
               const t = (k + 0.5) / n;
-              facadeWin.push({ x: ax + (bx - ax) * t + ox * 0.06, y: fy + 0.25, z: az + (bz - az) * t + oz * 0.06, sx: 1.35, sy: 1.1, sz: 1, ry });
+              facadeCount++;
+              const wx = ax + (bx - ax) * t, wz = az + (bz - az) * t;
+              if (fy - 0.4 < terrainY(wx + ox * 0.8, wz + oz * 0.8)) continue;   // 坂で、地面にもぐる窓はつけない
+              facadeWin.push({ x: wx + ox * 0.06, y: fy + 0.25, z: wz + oz * 0.06, sx: 1.5, sy: 1.2, sz: 1, ry });
             }
             // 海側（南向き）の壁には、各階のベランダ
             if (balcony && oz < -0.45 && fy > yMin + 3) {
@@ -1335,7 +1342,7 @@ export class Town {
       }
     }
     // 窓（昼は青みがかった暗いガラス）とベランダ
-    this.group.add(instancedBoxes(facadeWin, lam(0x46525e), { cast: false, receive: false, geo: new THREE.PlaneGeometry(1, 1) }));
+    this.group.add(instancedChunks(facadeWin, windowMaterial(), { cast: false, receive: true, geo: new THREE.PlaneGeometry(1, 1) }));
     this.group.add(instancedChunks(facadeSlab, lam(0xffffff), { cast: true, receive: true }));
     // 1階の店先：シャッターやガラス戸と、店の中の明るさ（夜は灯る）
     if (shopFront.length) {
@@ -1346,7 +1353,7 @@ export class Town {
     }
     // 低い家の窓・枠・玄関（遠くでは描かない）
     if (houseWin.length) {
-      this.group.add(instancedChunks(houseWin, lam(0x3e4a54), { detail: 170, cast: false, receive: false, geo: new THREE.PlaneGeometry(1, 1) }));
+      this.group.add(instancedChunks(houseWin, windowMaterial(), { detail: 170, cast: false, receive: false, geo: new THREE.PlaneGeometry(1, 1) }));
       this.group.add(instancedChunks(houseFrame, lam(0xffffff), { detail: 130, cast: false }));
       this.group.add(instancedChunks(houseDoor, lam(0xffffff), { detail: 150, cast: false, geo: new THREE.PlaneGeometry(1, 1) }));
       if (houseBits.length) this.group.add(instancedChunks(houseBits, lam(0xffffff), { detail: 110, receive: false }));
@@ -1737,7 +1744,16 @@ export class Town {
     }
     if (stone.length) this.group.add(instancedChunks(stone, lam(0xffffff), { detail: 80 }));
     if (walls.length) this.group.add(instancedChunks(walls, lam(0xffffff), { detail: 90 }));
-    if (moss.length) this.group.add(instancedChunks(moss, lam(0xffffff), { detail: 60, cast: false }));
+    // 苔：ふちのちぎれた、まだらな絵（すきまから石が見える）
+    const mossTex = canvasTexture(128, 128, (g, w, h) => {
+      const q = seededRandom('moss');
+      g.clearRect(0, 0, w, h);
+      for (let k = 0; k < 420; k++) {
+        const a = q() * Math.PI * 2, d = Math.sqrt(q()) * 0.5, x = w * (0.5 + Math.cos(a) * d * 1.02), y = h * (0.5 + Math.sin(a) * d * 1.02), v = 150 + q() * 100;
+        g.fillStyle = `rgb(${v},${v},${v * 0.9})`; g.beginPath(); g.ellipse(x, y, 3 + q() * 6, 2 + q() * 4, q() * 3, 0, 7); g.fill();
+      }
+    });
+    if (moss.length) this.group.add(instancedChunks(moss, lam(0xd8d8c8, { map: mossTex, alphaTest: 0.5 }), { detail: 60, cast: false }));
     if (roofs.length) this.group.add(instancedChunks(roofs, lam(0xffffff), { detail: 80, geo: new THREE.CylinderGeometry(0.2, 0.75, 1, 4, 1, false, Math.PI / 4) }));
     if (fire.length) {
       // 火袋：昼は石の色、夜はほんのり灯る
@@ -1966,33 +1982,33 @@ export class Town {
     const step = 1.9 / Math.sqrt(0.55 + 0.45 * quality.s.people);
     for (let x = -700; x < 650; x += step) {
       for (let z = -760; z < 260; z += step) {
-        if (r() > 0.6) continue;
+        if (r() > 0.85) continue;
         const tx = x + (r() - 0.5) * step, tz = z + (r() - 0.5) * step;
         if (!onOnomichiSide(tx, tz)) continue;
         const g = terrainY(tx, tz), above = g - SEA_Y;
         if (above < 7 || above > 170 || Math.hypot(tx, tz) < 12) continue;   // 空き家（床の下から生えないように）
         if (this.occupied.has(Math.floor(tx / 4) * 100003 + Math.floor(tz / 4)) || nearAnyRoad(tx, tz, 0.4) || inBuilding(tx, tz) || inSolid(tx, tz) || inPrecinct(tx, tz, 0) || nearRail(tx, tz, 3)) continue;
-        const s2 = 0.35 + r() * 0.4;
-        tufts.push({ x: tx, y: g - 0.05, z: tz, sx: s2, sy: s2 * (0.8 + r() * 0.6), sz: s2, ry: r() * 6, color: new THREE.Color().setHSL(0.2 + r() * 0.09, 0.3 + r() * 0.15, 0.22 + r() * 0.09) });
+        const s2 = 0.28 + r() * 0.36;
+        tufts.push({ x: tx, y: g - 0.05, z: tz, sx: s2, sy: s2 * (0.8 + r() * 0.6), sz: s2, ry: r() * 6, color: new THREE.Color().setHSL(0.21 + r() * 0.07, 0.28 + r() * 0.14, 0.3 + r() * 0.1) });
         if (r() < 0.12) {
           const fc = (month >= 9 && month <= 11 ? ['#e8d8a0', '#d8c060', '#c8a0c8', '#f0eef0'] : ['#f0eef0', '#e8c040', '#d890b0', '#a0b0e0'])[Math.floor(r() * 4)];
           for (let k = 0; k < 3; k++) flowers.push({ x: tx + (r() - 0.5) * s2 * 0.6, y: g + s2 * 0.55 + r() * 0.1, z: tz + (r() - 0.5) * s2 * 0.6, sx: 0.07, sy: 0.05, sz: 0.07, color: fc });
         }
       }
     }
-    // 草のかたまり：細い葉（とがった三角柱）を、まわりへ少しずつかたむけて束ねる
-    const blades = [];
-    for (let k = 0; k < 7; k++) {
-      const b = new THREE.ConeGeometry(0.07, 1, 3, 1);
-      b.translate(0, 0.5, 0);
-      b.rotateZ((Math.random() - 0.5) * 0.9);
-      b.rotateY((k / 7) * Math.PI * 2);
-      b.translate(Math.cos(k * 2.4) * 0.18, 0, Math.sin(k * 2.4) * 0.18);
-      blades.push(b.toNonIndexed());
+    // 草のかたまり：細い葉の束の絵を、3方向に立てた板に貼る（以前のとがった三角柱より軽く、葉先が細かい）。
+    // 陰影の向きは上向きにそろえて、地面と同じ明るさになじませる
+    const gp = [], gn = [], gu = [];
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI + 0.3, c = Math.cos(a) * 0.95, s2 = Math.sin(a) * 0.95;
+      const q = [[-c, 0, -s2], [c, 0, s2], [c, 1, s2], [-c, 1, -s2]], t = [[0, 0.01], [1, 0.01], [1, 1], [0, 1]];
+      for (const i of [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]) { gp.push(...q[i]); gn.push(0, 1, 0); gu.push(...t[i]); }
     }
-    const grassGeo = mergeGeometries(blades);
-    grassGeo.computeVertexNormals();
-    if (tufts.length) this.group.add(instancedChunks(tufts, lam(0xffffff, { side: THREE.DoubleSide }), { detail: 70, cast: false, receive: true, geo: grassGeo }, 60));
+    const grassGeo = new THREE.BufferGeometry();
+    grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
+    grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(gn, 3));
+    grassGeo.setAttribute('uv', new THREE.Float32BufferAttribute(gu, 2));
+    if (tufts.length) this.group.add(instancedChunks(tufts, lam(0xffffff, { map: grassTexture(), alphaTest: 0.4 }), { detail: 70, cast: false, receive: true, geo: grassGeo }, 60));
     if (flowers.length) this.group.add(instancedChunks(flowers, lam(0xffffff), { detail: 50, cast: false, receive: false, geo: new THREE.IcosahedronGeometry(1, 0) }, 60));
   }
 
@@ -2037,7 +2053,7 @@ export class Town {
     const interior = buildShopInteriorAtlas();
     const signs = new QuadBatch(), glassDay = new QuadBatch(), glassNight = new QuadBatch();
     const tin = new QuadBatch(), shutters = new QuadBatch(), retroSigns = new QuadBatch();
-    const awnings = [], fronts = [], ribs = [], lamps = [], shades = [], pipes = [], cases = [], pots = [], plants = [], wheels = [];
+    const awnings = [], fronts = [], ribs = [], lamps = [], shades = [], pipes = [], cases = [], pots = [], plants = [], wheels = [], sideWin = [], fruits = [];
     const facadeColors = ['#cfc8b8', '#bdb4a2', '#d9d2c2', '#a89f8c', '#8a7a68', '#c4b8a0'];
     const awningColors = ['#a33a2a', '#2f5a7a', '#3a6a4a', '#c8a050', '#7a6a5a', '#5a3a6a'];
     const roofTb = new TriBatch(), skyTb = new TriBatch();
@@ -2092,15 +2108,16 @@ export class Town {
           const fx = p.x + nx * off, fz = p.z + nz * off;
           // 店の間口と奥行きのどこかに路地・横道がかかるなら、そこは空けて通れるようにする
           const ca = Math.cos(p.angle), sa = Math.sin(p.angle);
-          let blocked = false;
-          for (const t of [-3.1, -1.5, 0, 1.5, 3.1]) {
-            for (const d of [0.8, 3, 6, 8.5]) {
-              const r0 = nearAnyRoad(fx + nx * d + ca * t, fz + nz * d + sa * t, 0.2);
-              if (r0 && !r0.covered) { blocked = true; break; }
+          const isOpen = (q) => {
+            if (!q) return true;
+            const mx = -Math.sin(q.angle) * side, mz = Math.cos(q.angle) * side, cq = Math.cos(q.angle), sq = Math.sin(q.angle);
+            for (const t of [-3.1, -1.5, 0, 1.5, 3.1]) for (const d of [0.8, 3, 6, 8.5]) {
+              const r0 = nearAnyRoad(q.x + mx * (off + d) + cq * t, q.z + mz * (off + d) + sq * t, 0.2);
+              if (r0 && !r0.covered) return true;
             }
-            if (blocked) break;
-          }
-          if (blocked) continue;
+            return false;
+          };
+          if (isOpen(p)) continue;
           const gy = groundY(fx, fz);
           // 通りを向く面：法線 = -(外向き) → 横ベクトル r = (nz, -nx)·(-1)
           const rx = -nz, rz = nx;
@@ -2136,7 +2153,15 @@ export class Town {
               for (let k2 = 0; k2 < n; k2++) {
                 const u = -w / 2 + 0.25 + (k2 * (w - 0.5)) / Math.max(1, n - 1);
                 const gh = kind === 0 ? 0.16 : 0.12 + r() * 0.18;
-                cases.push({ x: cx + ca * u - nx * (r() - 0.5) * 0.2, y: gy + th + gh / 2, z: cz + sa * u - nz * (r() - 0.5) * 0.2, sx: 0.32, sy: gh, sz: kind === 0 ? 0.5 : 0.3, ry: -p.angle, color: goods[Math.floor(r() * goods.length)] });
+                const gd = { x: cx + ca * u - nx * (r() - 0.5) * 0.2, y: gy + th + gh / 2, z: cz + sa * u - nz * (r() - 0.5) * 0.2, sx: 0.32, sy: gh, sz: kind === 0 ? 0.5 : 0.3, ry: -p.angle, color: goods[Math.floor(r() * goods.length)] };
+                if (kind === 0) {
+                  // 八百屋：木箱に盛った、丸い野菜と果物
+                  cases.push({ ...gd, y: gy + th + 0.05, sx: 0.38, sy: 0.1, sz: 0.56, color: '#b48a54' });
+                  for (let q = 0; q < 9; q++) {
+                    const a = q < 6 ? [(q % 2) - 0.5, Math.floor(q / 2) - 1] : [0, q - 7], up = q < 6 ? 0.14 : 0.23;
+                    fruits.push({ x: gd.x + ca * a[0] * 0.16 - nx * a[1] * 0.16, y: gy + th + up, z: gd.z + sa * a[0] * 0.16 - nz * a[1] * 0.16, sx: 0.155, sy: 0.14, sz: 0.155, ry: q, color: gd.color });
+                  }
+                } else cases.push(gd);
               }
               // 立て看板
               if (r() < 0.35) {
@@ -2162,6 +2187,23 @@ export class Town {
           }
           const h = 5.5 + r() * 5;
           fronts.push({ x: fx + nx * 4, y: gy + h / 2 - 1, z: fz + nz * 4, sx: 6.3, sy: h + 2, sz: 8, ry: -p.angle, color: facadeColors[Math.floor(r() * facadeColors.length)] });
+          // となりが横道や路地のときは、建物の横の壁が見える。窓・腰のトタン・雨どい・メーターをつける
+          for (const e of [-1, 1]) {
+            if (!isOpen(e < 0 ? shops[i - 1] : i + 1 < shops.length - 1 ? shops[i + 1] : null)) continue;
+            const at = (d, o) => [fx + nx * d + ca * e * (3.15 + o), fz + nz * d + sa * e * (3.15 + o)];
+            const ry2 = Math.atan2(ca * e, sa * e), wallTop = gy + h;
+            for (const d of [2.1, 5.6]) for (let y = gy + (d < 3 ? 4.6 : 1.7); y < wallTop - 0.9; y += 2.9) {
+              const [x, z] = at(d, 0.03);
+              sideWin.push({ x, y, z, sx: 1.5, sy: 1.15, sz: 1, ry: ry2 });
+              const [x2, z2] = at(d, 0.12);
+              cases.push({ x: x2, y: y + 0.68, z: z2, sx: 0.24, sy: 0.05, sz: 1.7, ry: -p.angle, color: '#8a8880' });   // 窓の上の小庇
+            }
+            for (let d = 0.35; d < 7.9; d += 0.5) { const [x, z] = at(d, 0.02); cases.push({ x, y: gy + 0.5, z, sx: 0.05, sy: 1.0, sz: 0.44, ry: -p.angle, color: Math.round(d * 2) % 2 ? '#7d7466' : '#86796a' }); }   // 腰の板張り
+            { const [x, z] = at(4, 0.05); cases.push({ x, y: gy + 1.04, z, sx: 0.12, sy: 0.07, sz: 7.9, ry: -p.angle, color: '#5f574c' }); }
+            { const [x, z] = at(0.45, 0.1); pipes.push({ x, y: gy + h / 2, z, sx: 0.8, sy: h, sz: 0.8, color: '#8e9db0' }); }
+            { const [x, z] = at(3.9, 0.1); cases.push({ x, y: gy + 1.75, z, sx: 0.16, sy: 0.42, sz: 0.3, ry: -p.angle, color: '#c9cbc6' }); pipes.push({ x, y: gy + 2.0 + (h - 2) / 2, z, sx: 0.3, sy: h - 2, sz: 0.3, color: '#b9bab4' }); }
+            { const [x, z] = at(7.1, 0.28); cases.push({ x, y: gy + 0.34, z, sx: 0.32, sy: 0.6, sz: 0.8, ry: -p.angle, color: '#dcdad2' }); }
+          }
           // 店の上の室外機（トタンの壁にとりつけ、ドレンの管が下へ）
           if (r() < 0.4) {
             const t = (r() - 0.5) * 3.6, ay = gy + 4.3 + r() * 1.6;
@@ -2281,19 +2323,21 @@ export class Town {
     };
     this.group.add(new THREE.Mesh(skyTb.build(), this.skylightMat));
     this.group.add(instancedBoxes(ribs, lam(0xffffff), { receive: false }));
-    this.group.add(instancedBoxes(fronts, lam(0xffffff)));
+    this.group.add(instancedBoxes(fronts, boxWallMaterial(this.wallTex)));
+    if (sideWin.length) this.group.add(instancedBoxes(sideWin, windowMaterial(), { cast: false, geo: new THREE.PlaneGeometry(1, 1) }));
+    if (fruits.length) this.group.add(instancedChunks(fruits, lam(0xffffff), { detail: 60, cast: false, geo: roundIco(0.5) }));
     this.group.add(instancedBoxes(awnings, lam(0xffffff, { side: THREE.DoubleSide }), { receive: false }));
     this.group.add(instancedBoxes(cases, lam(0xffffff), { receive: false }));
     if (wheels.length) this.group.add(instancedBoxes(wheels, lam(0xffffff), { receive: false, geo: new THREE.TorusGeometry(0.5, 0.06, 6, 14) }));
     this.group.add(instancedBoxes(pipes, lam(0xffffff), { receive: false, geo: new THREE.CylinderGeometry(0.07, 0.07, 1, 8) }));
     this.group.add(instancedBoxes(pots, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.5, 0.38, 1, 10) }));
-    this.group.add(instancedBoxes(plants, lam(0xffffff), { geo: roundIco(0.6) }));
+    this.group.add(this._leafy(plants, 'ball', { detail: 90 }));
     this.group.add(new THREE.Mesh(tin.build(), lam(0xffffff, { vertexColors: true, map: tinTex })));
     this.group.add(new THREE.Mesh(shutters.build(), lam(0xffffff, { vertexColors: true, map: shutterTex })));
     // 店の中は電灯で明るいので、日陰のアーケードでも少し光って見える
-    this.group.add(new THREE.Mesh(glassDay.build(), lam(0xffffff, { vertexColors: true, map: interior.tex, emissive: 0xffffff, emissiveMap: interior.tex, emissiveIntensity: 0.22 })));
+    this.group.add(new THREE.Mesh(glassDay.build(), shopGlass(lam(0xffffff, { vertexColors: true, map: interior.tex, emissive: 0xffffff, emissiveIntensity: 0.22 }), interior)));
     // 夜は、電灯のついた店の中がガラス戸ごしに見える
-    const nightMat = new THREE.MeshBasicMaterial({ vertexColors: true, map: interior.tex, transparent: true, opacity: 0, depthWrite: false });
+    const nightMat = shopGlass(new THREE.MeshBasicMaterial({ vertexColors: true, map: interior.tex, transparent: true, opacity: 0, depthWrite: false }), interior);
     this.group.add(new THREE.Mesh(glassNight.build(), nightMat));
     this.nightMats.push({ mat: nightMat, max: 0.95 });
     this.signMat = new THREE.MeshLambertMaterial({ map: atlas.tex, emissive: 0xffffff, emissiveMap: atlas.tex, emissiveIntensity: 0.15 });
@@ -2375,8 +2419,27 @@ export class Town {
       const door = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.2, 0.1), lam(0x4a2e1e));
       door.position.set(1.4, 1.1, 0.12);
       g.add(door);
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.3), new THREE.MeshLambertMaterial({ color: 0x6a5040, emissive: 0xffb060, emissiveIntensity: 0.3 }));
-      win.position.set(-0.9, 1.45, 0.13);
+      const winTex = shopWindowTexture('cafe', 3.3 / 1.75);
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(3.3, 1.75), new THREE.MeshLambertMaterial({ map: winTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.3 }));
+      win.position.set(-0.95, 1.55, 0.13);
+      // 窓の下の腰板と、木の壁。扉のガラスと取っ手、立て看板
+      const wood = new THREE.Mesh(new THREE.BoxGeometry(5.3, 2.75, 0.1), lam(0x5a3a28));
+      wood.position.set(0, 1.35, 0.04);
+      g.add(wood);
+      for (let k = 0; k < 7; k++) { const pl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.5, 0.05), lam(k % 2 ? 0x6a4632 : 0x63402c)); pl.position.set(-2.35 + k * 0.47, 0.36, 0.12); g.add(pl); }
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.15), new THREE.MeshLambertMaterial({ color: 0xc89a64, emissive: 0xffb060, emissiveIntensity: 0.3 }));
+      pane.position.set(1.4, 1.4, 0.176);
+      this.specialSignMats.push(pane.material);
+      g.add(pane);
+      for (const [dx, dy, sx, sy] of [[0, 0, 0.05, 1.15], [0, 0, 0.62, 0.05]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, 0.03), lam(0x3a2418)); b.position.set(1.4 + dx, 1.4 + dy, 0.18); g.add(b); }
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), lam(0xc8a050));
+      knob.position.set(1.0, 1.02, 0.2);
+      g.add(knob);
+      const menuTex = labelTexture('本日の珈琲', { w: 160, h: 256, size: 38, vertical: true, bg: '#26332c', fg: '#f0ead8' });
+      const menu = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.05), new THREE.MeshLambertMaterial({ map: menuTex }));
+      menu.position.set(2.2, 0.42, 0.55);
+      menu.rotation.x = -0.18;
+      g.add(menu);
       this.specialSignMats.push(win.material);
       g.add(win);
       const awn = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.06, 1.0), lam(0x3a2a20, { side: THREE.DoubleSide }));
@@ -2399,7 +2462,8 @@ export class Town {
         b.position.set(x, 0.96, z);
         g.add(jar, l, b);
       }
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.9), new THREE.MeshLambertMaterial({ color: 0x9ab0b8, emissive: 0xffc888, emissiveIntensity: 0.3 }));
+      const pudTex = shopWindowTexture('pudding', 1.6 / 1.9);
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.9), new THREE.MeshLambertMaterial({ map: pudTex, emissive: 0xffffff, emissiveMap: pudTex, emissiveIntensity: 0.3 }));
       win.position.set(1.5, 1.15, 0.13);
       this.specialSignMats.push(win.material);
       g.add(win);
@@ -2464,21 +2528,44 @@ export class Town {
       g.rotation.y = face;
       const sweets = sh.style === 'sweets';
       const wallC = sweets ? 0xf4efe6 : 0xd9c7a6, roofC = sweets ? 0x5a6470 : 0x6a4a34;
-      const H = sweets ? 3.4 : 2.8;
+      const H = sweets ? 3.4 : 3.2;
       const base = floor - low + 0.2;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(4.6, H + base, 4), lam(wallC));
+      const body = new THREE.Mesh(new THREE.BoxGeometry(4.6, H + base, 4), lam(wallC, { map: this.wallTex }));
       body.position.set(0, (H - base) / 2, 0);
       body.castShadow = true; body.receiveShadow = true;
       g.add(body);
-      // 瓦屋根（片流れ）
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.18, 4.8), lam(roofC));
-      roof.position.set(0, H + 0.25, 0.1);
-      roof.rotation.x = 0.18;
-      roof.castShadow = true;
-      g.add(roof);
+      // 瓦屋根（片流れ）：平たい瓦を段に重ね、軒の下に垂木、ふちに破風板
+      {
+        const roof = new THREE.Group(), tone = [new THREE.Color(roofC), new THREE.Color(roofC).multiplyScalar(0.86)];
+        for (let k = 0; k < 11; k++) { const t = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.07, 0.5), lam(tone[k % 2])); t.position.set(0, 0.03 + 0.02 * (k % 2), -2.2 + k * 0.44); t.rotation.x = 0.05; t.castShadow = true; roof.add(t); }
+        const under = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.08, 4.7), lam(0x4a3526)); under.position.y = -0.06; under.castShadow = true; roof.add(under);
+        for (let k = 0; k < 11; k++) { const t = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 4.6), lam(0x6a4c36)); t.position.set(-2.4 + k * 0.48, -0.14, 0); roof.add(t); }
+        for (const sx of [-1, 1]) { const t = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 4.85), lam(0x5a4030)); t.position.set(sx * 2.6, -0.02, 0); roof.add(t); }
+        roof.position.set(0, H + 0.25, 0.1);
+        roof.rotation.x = 0.18;
+        g.add(roof);
+      }
+      // 正面：柱と腰板、出入口のガラス戸、丸い突き出し看板、足もとの鉢植え。横の壁には窓
+      if (!sweets) {
+        for (const x of [-2.25, 2.25]) { const t = new THREE.Mesh(new THREE.BoxGeometry(0.14, H, 0.12), lam(0x5a4030)); t.position.set(x, H / 2, 2.03); g.add(t); }
+        for (let k = 0; k < 9; k++) { const t = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.62, 0.06), lam(k % 2 ? 0x7a5a40 : 0x846248)); t.position.set(-2.05 + k * 0.51, 0.3, 2.02); g.add(t); }
+        for (const sx of [-1, 1]) for (const z of [-0.9, 0.9]) {
+          const t = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.0, 1.1), lam(0x5a4030)); t.position.set(sx * 2.31, 1.6, z); g.add(t);
+          const q = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.84), lam(0x55656f)); q.position.set(sx * 2.345, 1.6, z); q.rotation.y = sx * Math.PI / 2; g.add(q);
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.84, 0.04), lam(0x5a4030)); bar.position.set(sx * 2.35, 1.6, z); g.add(bar);
+        }
+        const pots = [], leaves = [];
+        for (const [x, z, k] of [[2.05, 2.35, 0.34], [1.68, 2.42, 0.26], [2.2, 2.75, 0.24]]) {
+          const wx = sh.x + Math.cos(face) * x + Math.sin(face) * z, wz = sh.z - Math.sin(face) * x + Math.cos(face) * z;
+          pots.push({ x: wx, y: floor + k / 2, z: wz, sx: k, sy: k, sz: k, color: '#a8583a' });
+          leaves.push({ x: wx, y: floor + k + 0.17, z: wz, sx: k * 1.7, sy: 0.46, sz: k * 1.7, color: k > 0.3 ? '#4f7c3e' : '#c86a88' });
+        }
+        this.group.add(instancedBoxes(pots, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.5, 0.36, 1, 12) }), this._leafy(leaves, 'ball', { detail: 80 }));
+      }
       // ガラス戸とショーケース
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.9), new THREE.MeshLambertMaterial({ color: 0x9ab0b8, emissive: 0xffc888, emissiveIntensity: 0 }));
-      glass.position.set(0.5, 1.15, 2.01);
+      const glassTex = shopWindowTexture(sweets ? 'pudding' : 'bread', 2.8 / 1.5);
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.5), new THREE.MeshLambertMaterial({ map: glassTex, emissive: 0xffffff, emissiveMap: glassTex, emissiveIntensity: 0 }));
+      glass.position.set(0.5, 1.38, 2.065);
       this.specialSignMats.push(glass.material);
       g.add(glass);
       const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.85, 0.5), lam(0x8a6a4a));
@@ -4537,7 +4624,7 @@ export class Town {
     }
     if (pots.length) {
       this.group.add(instancedChunks(pots, lam(0xffffff), { detail: 60, geo: new THREE.CylinderGeometry(0.5, 0.38, 1, 8) }));
-      this.group.add(instancedChunks(plants, lam(0xffffff), { detail: 60, geo: roundIco(0.5) }));
+      this.group.add(this._leafy(plants, 'ball', { detail: 60 }));
     }
     // 下の入口に、木の案内板「猫の細道」
     const all = roads.flatMap((rd) => [rd.pts[0], rd.pts[rd.pts.length - 1]]);
@@ -4572,19 +4659,44 @@ export class Town {
 
   /** 空き家の窓の左手に見える松 */
   _pine() {
-    const leaf = lam(0x2f4a2a);
-    const geo = new THREE.IcosahedronGeometry(1, 1);
-    [[-8, 5.5, -13, 1.6], [-9.5, 4.7, -14.5, 1.9], [-7.2, 6.4, -15, 1.3], [-10.6, 6, -12.5, 1.5]].forEach(([x, dy, z, s]) => {
-      const m = new THREE.Mesh(geo, leaf);
-      m.position.set(x, terrainY(x, z) + dy, z);
-      m.scale.set(s * 1.4, s * 0.6, s);
-      m.castShadow = true;
-      this.group.add(m);
+    // 空き家の前の松：曲がりながら立ち上がる幹、横へ伸びる枝、枝先ごとに平たく広がる針葉の段
+    const needle = canvasTexture(512, 256, (g, w, h) => {
+      const q = seededRandom('needle');
+      const tuft = (x, y, rad, v) => { g.strokeStyle = `rgb(${v},${v},${v})`; g.lineWidth = 1.5; for (let k = 0; k < 17; k++) { const a = (k / 17) * Math.PI * 2 + q() * 0.3, l = rad * (0.7 + q() * 0.4); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); } };
+      g.fillStyle = '#8c8c8c'; g.fillRect(0, 0, w / 2, h);
+      g.save(); g.beginPath(); g.rect(0, 0, w / 2 - 1, h); g.clip();
+      for (let k = 0; k < 330; k++) tuft(q() * (w / 2), q() * h, 15, 140 + q() * 115);
+      g.restore();
+      for (let k = 0; k < 84; k++) { const a = q() * 7, d = Math.sqrt(q()) * 0.4 * h; tuft(w * 0.75 + Math.cos(a) * d, h / 2 + Math.sin(a) * d, 21, 150 + q() * 105); }
     });
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 6, 6), lam(0x4a3a2e));
-    trunk.position.set(-9, terrainY(-9, -14) + 2.6, -14);
-    trunk.rotation.z = -0.3;
-    this.group.add(trunk);
+    needle.wrapS = needle.wrapT = THREE.ClampToEdgeWrapping;
+    const leaf = lam(0xffffff, { vertexColors: true, map: needle, alphaTest: 0.4 });
+    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: needle, alphaTest: 0.4 });
+    const V = (x, y, z) => new THREE.Vector3(x, y, z), g0 = terrainY(-9, -14);
+    const bark = canvasTexture(64, 64, (g, w, h) => { const q = seededRandom('bark'); g.fillStyle = '#8a8a8a'; g.fillRect(0, 0, w, h); for (let k = 0; k < 90; k++) { const v = 90 + q() * 150; g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.ellipse(q() * w, q() * h, 4 + q() * 4, 3 + q() * 3, q() * 3, 0, 7); g.fill(); g.strokeStyle = 'rgba(20,14,10,0.6)'; g.stroke(); } }, { repeat: [2, 7] });
+    const barkMat = lam(0x6e5440, { map: bark });
+    /** だんだん細くなる、曲がった枝（管の輪を、先へ行くほど縮める） */
+    const limb = (pts, r0, r1, seg) => {
+      const curve = new THREE.CatmullRomCurve3(pts), geo = new THREE.TubeGeometry(curve, seg, 1, 8), p = geo.attributes.position, c = V(0, 0, 0), v = V(0, 0, 0);
+      for (let i = 0; i <= seg; i++) { curve.getPointAt(i / seg, c); const k = r0 + (r1 - r0) * Math.pow(i / seg, 0.8); for (let j = 0; j <= 8; j++) { const n = i * 9 + j; v.fromBufferAttribute(p, n).sub(c).multiplyScalar(k).add(c); p.setXYZ(n, v.x, v.y, v.z); } }
+      const m = new THREE.Mesh(geo, barkMat); m.castShadow = m.receiveShadow = true; this.group.add(m);
+      return curve;
+    };
+    const trunk = limb([V(-8.3, g0 - 0.5, -14), V(-8.5, g0 + 1.0, -14), V(-9.3, g0 + 2.3, -14.2), V(-9.1, g0 + 3.7, -13.9), V(-8.5, g0 + 4.9, -14.1), V(-8.8, g0 + 6.1, -14.3)], 0.27, 0.07, 26);
+    // [x, 高さ, z, 半径, 幹のどこから出るか]
+    const pads = [[-10.9, 4.35, -14.6, 1.25, 0.52], [-7.0, 4.5, -13.3, 1.15, 0.6], [-9.6, 5.15, -12.6, 1.05, 0.68], [-8.0, 5.45, -15.6, 1.1, 0.72], [-10.1, 6.0, -14.9, 0.95, 0.85], [-7.5, 6.15, -14.0, 0.95, 0.88], [-8.8, 6.75, -14.3, 1.0, 0.99]];
+    const geo = this._fluffGeo('pine-pad', [[0, 0, 0, 0.62, 1], [0.55, -0.06, 0.15, 0.42, 1], [-0.5, -0.05, 0.25, 0.44, 1], [0.05, -0.04, -0.55, 0.42, 1], [-0.1, -0.08, 0.6, 0.36, 1]], 60, 0.55, 0.42);
+    const mesh = new THREE.InstancedMesh(geo, leaf, pads.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    pads.forEach(([x, y, z, rad, t], i) => {
+      m.compose(V(x, g0 + y, z), q.setFromEuler(e.set(0, i * 2.1, 0)), V(rad, rad * 0.5, rad));
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, new THREE.Color().setHSL(0.29 + (i % 3) * 0.012, 0.3, 0.27 + (i % 2) * 0.035));
+      const a = trunk.getPointAt(t), b = V(x, g0 + y - rad * 0.2, z);
+      if (t < 0.95) limb([a, a.clone().lerp(b, 0.5).add(V(0, -0.14, 0)), b], 0.09, 0.03, 8);
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.customDepthMaterial = depth;
+    this.group.add(mesh);
   }
 
   /** 夜の灯り（街灯）。Points 1つでまとめて描く */
@@ -5391,9 +5503,9 @@ export class Town {
     if (wires.length) this.group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(wires), new THREE.LineBasicMaterial({ color: 0x2a2a2a, transparent: true, opacity: 0.7 })));
     if (pots.length) {
       this.group.add(instancedChunks(pots, lam(0xffffff), { detail: 60, geo: new THREE.CylinderGeometry(0.5, 0.38, 1, 8) }));
-      this.group.add(instancedChunks(plants, lam(0xffffff), { detail: 60, geo: roundIco(0.5) }));
+      this.group.add(this._leafy(plants, 'ball', { detail: 60 }));
     }
-    if (tufts.length) this.group.add(instancedChunks(tufts, lam(0xffffff), { detail: 50, receive: false, geo: roundIco(0.5) }));
+    if (tufts.length) this.group.add(this._leafy(tufts, 'ball', { detail: 50, cast: false }));
     if (mirrors.length) {
       const orange = lam(0xe0702a), glass = lam(0xd8e4ea, { emissive: 0x405058, emissiveIntensity: 0.4 });
       for (const m of mirrors) {
