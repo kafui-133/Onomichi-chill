@@ -5,6 +5,7 @@ import { litMaterial, surf } from './lookMaterials.js';
 import { windowMaterial, boxWallMaterial } from './townKit.js';
 import { seededRandom, glowTexture, canvasTexture } from './util.js';
 import { SEA_Y, BOUNDS, straitAt, demAt, terrainY } from './townMap.js';
+import { quality } from './quality.js';
 
 export const SEA_LEVEL = SEA_Y;
 
@@ -63,6 +64,7 @@ export class World {
       m.compose(new THREE.Vector3(h.x, h.y + h.h + h.roofH * 0.25, h.z), q, new THREE.Vector3(h.w * 1.08, h.roofH, h.d * 1.15));
       roofs.setMatrixAt(i, m);
       roofs.setColorAt(i, c.set(h.roof));
+      const g0 = glass.length;
       // 昼の窓：家の表と裏に、各階1〜3枚（家は地面より3m低いところから建てている）
       {
         const floors = Math.max(1, Math.round((h.h - 3) / 3.2));
@@ -117,7 +119,13 @@ export class World {
           const side = this.r() < 0.5 ? 1 : -1;
           const lx = (this.r() - 0.5) * h.w * 0.6, lz = side * (h.d / 2 + 0.05);
           const cr = Math.cos(h.rot), sr = Math.sin(h.rot);
-          windows.push({ x: h.x + lx * cr + lz * sr, y: h.y + 4.4 + f * 3.1, z: h.z - lx * sr + lz * cr, sx: 0.8 + this.r() * 0.6, sy: 0.65, ry: h.rot + (side < 0 ? Math.PI : 0) });
+          const lit = { x: h.x + lx * cr + lz * sr, y: h.y + 4.4 + f * 3.1, z: h.z - lx * sr + lz * cr, sx: 0.8 + this.r() * 0.6, sy: 0.65, ry: h.rot + (side < 0 ? Math.PI : 0) };
+          // 昼に見えている窓のうち、いちばん近いものに灯りを合わせる（窓枠からずれて光らないように）
+          let best = null, bd = Infinity;
+          for (let k = g0; k < glass.length; k++) { const [x, y, z] = glass[k], d = Math.hypot(x - lit.x, (y - lit.y) * 3, z - lit.z); if (d < bd) { bd = d; best = glass[k]; } }
+          if (!best) continue;
+          if (windows.some((o) => o.x0 === best[0] && o.y === best[1] && o.z0 === best[2])) continue;
+          windows.push({ x: best[0] + Math.sin(best[3]) * 0.02, y: best[1], z: best[2] + Math.cos(best[3]) * 0.02, sx: 1.0, sy: 0.88, ry: best[3], x0: best[0], z0: best[2] });
         }
       }
     });
@@ -126,14 +134,18 @@ export class World {
     this.group.add(bodies, roofs);
     if (glass.length) {
       const plane = new THREE.PlaneGeometry(1, 1);
-      const put = (arr, mat, sx, sy) => {
+      const put = (arr, mat, sx, sy, far) => {
         const mesh = new THREE.InstancedMesh(plane, mat, arr.length);
         const e = new THREE.Euler();
         arr.forEach(([x, y, z, ry], k) => { q.setFromEuler(e.set(0, ry, 0)); m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sx, sy, 1)); mesh.setMatrixAt(k, m); });
         this.group.add(mesh);
+        if (far) nearOnly(mesh, far);
       };
-      put(frames, this.mat(0xe6e2d8), 1.12, 1.0);
-      put(glass, windowMaterial(), 1.02, 0.9);
+      // スマホでは、遠くて1〜2画素にしかならない窓枠・玄関（足した家は窓も）を描かない
+      const nearOnly = (mesh, d) => { mesh.computeBoundingSphere(); const { center, radius } = mesh.boundingSphere; (this.smallLOD ||= []).push({ near: [mesh], x: center.x, z: center.z, r: radius, d }); };
+      const light = quality.s.people < 1;
+      put(frames, this.mat(0xe6e2d8), 1.12, 1.0, light ? 330 : 0);
+      put(glass, windowMaterial(), 1.02, 0.9, light && this.houseExtra ? 420 : 0);
       const e = new THREE.Euler();
       for (const [arr, geo] of [[doors, plane], [bits, new THREE.BoxGeometry(1, 1, 1)]]) {
         if (!arr.length) continue;
@@ -141,7 +153,7 @@ export class World {
         arr.forEach((b, k) => { q.setFromEuler(e.set(0, b.ry, 0)); m.compose(new THREE.Vector3(b.x, b.y, b.z), q, new THREE.Vector3(b.sx, b.sy, b.sz)); mesh.setMatrixAt(k, m); mesh.setColorAt(k, c.set(b.color)); });
         this.group.add(mesh);
         // 小庇や雨どいは、遠くでは見えないほど小さいので、近くのときだけ描く
-        if (arr === bits) { mesh.computeBoundingSphere(); const { center, radius } = mesh.boundingSphere; (this.smallLOD ||= []).push({ near: [mesh], x: center.x, z: center.z, r: radius, d: 150 }); }
+        if (arr === bits) nearOnly(mesh, 150); else if (light) nearOnly(mesh, 200);
       }
     }
     return windows;
