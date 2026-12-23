@@ -236,6 +236,9 @@ const PICKS = {
   // 家の壁：茶色は焼杉、明るい色はしっくい（家によってトタン）、暗い灰色はコンクリート
   wall: `${BROWN}
       sPick = sBrown && sHi < 0.4 ? vec4(${L('yakisugi')}, 1.0, 1.0, 0.7) : sHash < 0.2 ? vec4(${L('tin')}, 0.95, 1.0, 1.0) : sHi < 0.35 && sGray < 0.3 ? vec4(${L('concrete')}, 0.9, 0.8, 0.7) : vec4(${L('plaster')}, 0.9, 0.9, 0.9);`,
+  // ビルや学校など、鉄筋コンクリートの大きな建物：塗り壁か、打ち放し。板張りやトタンにはしない
+  block: `${BROWN}
+      sPick = sHash < 0.35 || sHi < 0.35 ? vec4(${L('concrete')}, 0.75, 0.7, 0.8) : vec4(${L('plaster')}, 0.7, 0.7, 0.85);`,
   roof: `sPick = vec4(${L('kawara')}, 1.0, 1.0, 0.6);`,
   tin: `sPick = vec4(${L('tin')}, 0.95, 1.0, 1.0);`,
 };

@@ -7,13 +7,25 @@ import { ONOMICHI } from './look.js';
 export const lam = (color, opts = {}) => litMaterial({ color, ...opts });
 
 // 架空の屋号（実在の店名は使わない）
-const SHOP_NAMES = [
-  '中華そば 坂の上', '尾道ラーメン 汐', 'パン 潮風', 'ベーカリー こむぎ', '珈琲 汽笛', '喫茶 渡し舟',
-  '帆布 いかり', '古本 坂道書房', '和菓子 ふね屋', '干物 浜田', '雑貨 しまなみ', '八百屋 みかん',
-  '鮮魚 大漁', '酒店 灘', '茶舗 一服', '金物 かなめ', '時計店', '洋品店', '写真館 灯', '銭湯 波の湯',
-  '甘味処 猫の手', '手ぬぐい 凪', 'レコード 灯台', '文具 とんぼ', '尾道ラーメン 坂', 'パン屋 あさなぎ',
-  '喫茶 ロープウェイ', '帆布かばん', '練り物 ちくわ', 'たこ焼き', '薬局', '花屋 はっさく',
+// 屋号は店の中の絵（buildShopInteriorAtlas の番号）ごとにまとめ、看板と棚の品物が食いちがわないようにする
+const SHOP_BY_KIND = [
+  ['八百屋 みかん', '青果 はっさく', '果物 せとか', '青果 浜通り', '八百屋 ねぎ坊'],
+  ['雑貨 しまなみ', '手ぬぐい 凪', 'みやげ 坂の町', '贈りもの 灯', '雑貨 ことり'],
+  ['古本 坂道書房', '文具 とんぼ', '本と栞 波止場', '古書 石段堂', '絵本 ねこのみみ'],
+  ['洋品店', '呉服 ふじ波', '婦人服 みなと', '洋装 すみれ', '仕立て 浜風'],
+  ['茶舗 一服', '乾物 いりこ屋', '海苔と茶 瀬戸', '茶と昆布 まる福'],
+  ['帆布 いかり', '帆布かばん', 'かばん 帆柱', '鞄 舟大工町'],
+  ['甘味処 猫の手', '駄菓子 ぽんせん', '飴屋 からころ', '菓子 ひなた', '駄菓子 すずめ'],
+  ['金物 かなめ', '荒物 川口', '鍋と包丁 鉄平', '金物 やまと'],
+  ['パン 潮風', 'ベーカリー こむぎ', 'パン屋 あさなぎ', 'パン工房 麦の穂'],
+  ['中華そば 坂の上', '尾道ラーメン 汐', '食堂 渡し場', 'お好み焼き てっぱん', 'うどん しおさい'],
+  ['珈琲 汽笛', '喫茶 渡し舟', '喫茶 ロープウェイ', '珈琲 三日月'],
+  ['練り物 ちくわ', '干物 浜田', '鮮魚 大漁', '蒲鉾 なみのはな'],
+  // 閉まっている店だけに出す屋号
+  ['時計店', '写真館 灯', '銭湯 波の湯', 'レコード 灯台', '薬局', '花屋 はっさく', '酒店 灘', '理髪 さざなみ', '畳店 中川', '電器 ひかり'],
 ];
+const SHOP_NAMES = SHOP_BY_KIND.flat();
+const SHOP_FIRST = SHOP_BY_KIND.map((_, k) => SHOP_BY_KIND.slice(0, k).flat().length);
 const SIGN_STYLES = [
   ['#2b2420', '#f2e6cc'], ['#f4efe4', '#2a2a2a'], ['#1f3b5a', '#f4efe4'], ['#7a2a22', '#f6ead8'],
   ['#e8dcc0', '#5a2a1a'], ['#2f4a3a', '#efe6cf'], ['#c9a050', '#2a1a10'], ['#ffffff', '#b02a20'],
@@ -41,27 +53,30 @@ export function buildSignAtlas() {
     }
   });
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  return {
-    tex,
-    uv: (i) => {
-      const c = i % (cols * rows);
-      const u0 = (c % cols) / cols, v1 = 1 - Math.floor(c / cols) / rows;
-      return [u0 + 0.002, v1 - 1 / rows + 0.004, u0 + 1 / cols - 0.002, v1 - 0.004];
-    },
+  const uv = (i) => {
+    const c = i % (cols * rows);
+    const u0 = (c % cols) / cols, v1 = 1 - Math.floor(c / cols) / rows;
+    return [u0 + 0.002, v1 - 1 / rows + 0.004, u0 + 1 / cols - 0.002, v1 - 0.004];
   };
+  // of(店の中の絵の番号, 何番め)：その店に合う屋号。-1（閉まっている店）は、どの屋号でも
+  return { tex, uv, of: (kind, i) => uv(kind < 0 ? i % SHOP_NAMES.length : SHOP_FIRST[kind] + (i % SHOP_BY_KIND[kind].length)) };
 }
 
 // 昭和の商店街の看板（架空の屋号）。横長の吊り看板と、縦長の電飾看板・のぼり
 const RETRO_PLATES = [
-  '婦人服 みなと洋品店', '坂井時計店', '人形専門店 マルミ玩具', 'ふじ屋呉服店', '中村電器商会', '肉の大和',
-  'かもめ理容', '松屋寝具店', '潮風薬局', 'たちばな履物店', '汐見食堂', '岡田金物店', 'まるやま茶舗',
+  '婦人服 みなと洋品店', '青果 みかんや', '駄菓子 マルミ玩具', 'ふじ屋呉服店', '雑貨 しまなみ堂', '肉の大和',
+  'かもめ理容', '帆布 いかり屋', '潮風薬局', 'たちばな履物店', '汐見食堂', '岡田金物店', 'まるやま茶舗',
   '二葉写真館', 'はっさく文具', '浜田鮮魚店',
 ];
 const PLATE_STYLES = [
   ['#f2cf2a', '#1e1a16', '#1e1a16'], ['#2f7a48', '#f6f2e6', '#f6f2e6'], ['#f6f2e8', '#c8262a', '#c8262a'],
   ['#b8282a', '#f6f0e2', '#f6f0e2'], ['#efe6c8', '#2a5a3a', '#2a5a3a'], ['#1f3f6a', '#f4efe4', '#f4efe4'],
 ];
-const RETRO_VERTICAL = ['ヤマト靴', '麻雀', '電器', '理容', 'たばこ', 'くすり', '時計', 'サロン', '囲碁', '洋品', 'パーマ', '呉服', '甘味', '金物', '模型', '茶'];
+const RETRO_VERTICAL = ['ヤマト靴', '麻雀', '雑貨', '理容', 'たばこ', 'くすり', '時計', '青果', '古本', '洋品', 'パーマ', '呉服', '甘味', '金物', '帆布', '茶'];
+// 店の中の絵の番号 → 合う看板の番号（横長・縦長）
+const PLATE_OF = [[1], [4], [14], [0, 3], [12], [7], [2], [11], null, [10], null, [15]];
+const VERTICAL_OF = [[7], [2], [8], [9, 11], [15], [14], [12], [13]];
+const suited = (map, kind, i) => { const a = map[kind]; return a ? a[i % a.length] : i % 16; };
 const VERTICAL_STYLES = [['#efe0aa', '#c8202a'], ['#f6f4ee', '#2a7a42'], ['#f2cf2a', '#c8202a'], ['#f6f4ee', '#1f3f6a'], ['#e8a8b0', '#7a1a2a'], ['#2a5a8a', '#f6f2e6']];
 
 /** 横長の吊り看板（16種）と縦長の看板（16種）を1枚にまとめる。上半分が横長、下半分が縦長 */
@@ -101,8 +116,8 @@ export function buildRetroSignAtlas() {
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   return {
     tex,
-    plate: (i) => { const c = i % 16; const u0 = (c % 4) / 4, v1 = 1 - Math.floor(c / 4) * 64 / 1024; return [u0 + 0.002, v1 - 64 / 1024 + 0.002, u0 + 0.25 - 0.002, v1 - 0.002]; },
-    vertical: (i) => { const c = i % 16; const u0 = c / 16; return [u0 + 0.002, 0.002, u0 + 1 / 16 - 0.002, 0.5 - 0.002]; },
+    plate: (kind, i) => { const c = suited(PLATE_OF, kind, i); const u0 = (c % 4) / 4, v1 = 1 - Math.floor(c / 4) * 64 / 1024; return [u0 + 0.002, v1 - 64 / 1024 + 0.002, u0 + 0.25 - 0.002, v1 - 0.002]; },
+    vertical: (kind, i) => { const c = suited(VERTICAL_OF, kind, i); const u0 = c / 16; return [u0 + 0.002, 0.002, u0 + 1 / 16 - 0.002, 0.5 - 0.002]; },
   };
 }
 
@@ -311,11 +326,12 @@ export function grassTexture() {
 /**
  * 商店街の店の中の絵。奥の棚（back）と、ガラスのすぐ内側に並べた品物（front、まわりは透明）の2枚。
  * shopGlass() の素材が、見る角度に合わせて2枚をずらして重ねるので、板1枚のまま奥行きが出る。
- * 0 八百屋 1 雑貨 2 本屋 3 洋品店 4 お茶・乾物 5 帆布 6 駄菓子 7 金物（4列×2段）
+ * 0 八百屋 1 雑貨 2 本屋 3 洋品店 4 お茶・乾物 5 帆布 6 駄菓子 7 金物
+ * 8 パン 9 食堂 10 喫茶 11 蒲鉾・干物（4列×3段。8〜11 は、決まったお店と、町なかの店先に使う）
  */
 export const SHOP_INTERIOR_KINDS = 8;
 export function buildShopInteriorAtlas() {
-  const cols = 4, rows = 2, cw = 448, ch = 224;
+  const cols = 4, rows = 3, cw = 448, ch = 224;
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const pick = (a) => a[Math.floor(rnd() * a.length)];
@@ -371,22 +387,54 @@ export function buildShopInteriorAtlas() {
   const candyC = ['#e04a6a', '#f0c020', '#5ab0e0', '#70c050', '#f08a30'];
   const teaC = ['#2e5a3a', '#6a8a4a', '#c8b07a', '#4a4436', '#b0482c', '#e2d6ba'];
   const giftC = ['#c4503e', '#dcb850', '#5478a4', '#e2dac8', '#7c9a54', '#9c7cb4', '#e08e64'];
+  const loaf = (x, base, w, tray = true) => {
+    if (tray) { g.fillStyle = '#b98f58'; g.fillRect(x - 3, base - 4, w + 6, 4); base -= 4; }
+    const h = w * (0.4 + rnd() * 0.2), q = g.createRadialGradient(x + w * 0.4, base - h * 0.8, 1, x + w / 2, base - h * 0.3, w * 0.62);
+    q.addColorStop(0, '#f6d79a'); q.addColorStop(0.45, pick(['#c98a42', '#b8742e', '#dba75c', '#a8642a'])); q.addColorStop(1, '#6e3e18');
+    g.fillStyle = q; g.beginPath(); g.ellipse(x + w / 2, base, w / 2, h, 0, Math.PI, 0); g.fill();
+    g.strokeStyle = 'rgba(90,50,20,0.45)'; g.lineWidth = 1.5; for (const k of [0.32, 0.5, 0.68]) { g.beginPath(); g.moveTo(x + w * k - 2, base - h * 0.8); g.lineTo(x + w * k + 2, base - h * 0.35); g.stroke(); }
+  };
+  const cup = (x, base, w) => { const c = pick(['#f2ead8', '#8a3a2c', '#3e5a74', '#d8c49a', '#f4f2ec']); g.strokeStyle = c; g.lineWidth = 3; g.beginPath(); g.arc(x + w, base - w * 0.42, w * 0.22, 0, 7); g.stroke(); g.fillStyle = c; g.fillRect(x, base - w * 0.8, w, w * 0.8); shade(x, base - w * 0.8, w, w * 0.8); };
+  const bottle = (x, base, w) => { const h = w * 3; g.fillStyle = pick(['#4a6a4a', '#6a3a22', '#c89a4a', '#2e4a5c']); g.fillRect(x, base - h * 0.7, w, h * 0.7); g.fillRect(x + w * 0.3, base - h, w * 0.4, h * 0.35); shade(x, base - h * 0.7, w, h * 0.7); g.fillStyle = 'rgba(248,240,220,0.85)'; g.fillRect(x + 1, base - h * 0.45, w - 2, h * 0.22); };
+  const fishcake = (x, base, w) => {
+    const c = pick(['#f6efe6', '#f0a8a8', '#c98a4a', '#e8c48a']), h = w * 0.42;
+    g.fillStyle = '#b89464'; g.fillRect(x, base - 3, w, 3);
+    if (c === '#c98a4a') for (let k = 0; k < 3; k++) { g.fillStyle = c; g.fillRect(x + 1, base - 3 - h * 0.34 * (k + 1), w - 2, h * 0.3); g.fillStyle = '#f0e0c4'; g.fillRect(x + w - 4, base - 3 - h * 0.34 * (k + 1), 3, h * 0.3); }
+    else { g.fillStyle = c; g.beginPath(); g.ellipse(x + w / 2, base - 3, w / 2, h, 0, Math.PI, 0); g.fill(); g.fillStyle = 'rgba(255,255,255,0.45)'; g.beginPath(); g.ellipse(x + w * 0.42, base - 3 - h * 0.62, w * 0.2, h * 0.14, 0, 0, 7); g.fill(); }
+  };
+  // 食堂：短冊の品書き、のれんの奥の厨房、どんぶりを並べたカウンター
+  const eatery = () => {
+    g.fillStyle = '#3a2c24'; g.fillRect(150, 44, 150, 92); g.fillStyle = '#c8ccca'; g.fillRect(162, 104, 126, 32); g.fillStyle = '#8a8e90'; g.fillRect(180, 86, 34, 20); g.fillRect(232, 80, 40, 26);
+    g.fillStyle = '#23406a'; for (let k = 0; k < 4; k++) g.fillRect(150 + k * 38, 40, 35, 34);
+    g.fillStyle = '#f4efe0'; g.font = 'bold 20px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; ['お', '食', '事', '処'].forEach((c, k) => g.fillText(c, 167 + k * 38, 58));
+    ['中華そば', '餃子', 'めし', 'おでん', '天ぷら', '定食', '冷や奴', 'ビール'].forEach((t, k) => {
+      const x = (k < 4 ? 14 : 312) + (k % 4) * 32; g.fillStyle = '#f8f0d8'; g.fillRect(x, 24, 24, 84); g.strokeStyle = '#b8322a'; g.lineWidth = 1.5; g.strokeRect(x + 1.5, 25.5, 21, 81);
+      g.fillStyle = '#2a201a'; g.font = 'bold 17px serif'; [...t].forEach((c, q) => g.fillText(c, x + 12, 38 + q * 19));
+    });
+    g.fillStyle = '#8a5a34'; g.fillRect(0, 140, cw, 12); g.fillStyle = '#5a3822'; g.fillRect(0, 152, cw, ch - 152);
+    for (let x = 14; x < cw; x += 30) { g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(x, 154, 2, ch); }
+    row(140, 20, cw - 20, 34, 26, 6, (x, b, w) => { g.fillStyle = pick(['#f2ede0', '#b8322a', '#2f4f7a']); g.beginPath(); g.ellipse(x + w / 2, b - w * 0.42, w / 2, w * 0.42, 0, 0, Math.PI); g.fill(); g.fillStyle = '#e8c070'; g.beginPath(); g.ellipse(x + w / 2, b - w * 0.42, w * 0.46, 3, 0, 0, 7); g.fill(); });
+  };
   const row = (base, x0, x1, gap, wmin, wvar, fn) => { for (let x = x0; x < x1;) { const w = wmin + rnd() * wvar; if (x + w > x1) break; fn(x, base, w); x += w + gap; } };
-  const cells = (draw) => (ctx) => { g = ctx; for (let i = 0; i < 8; i++) { g.save(); g.translate((i % cols) * cw, Math.floor(i / cols) * ch); g.beginPath(); g.rect(0, 0, cw, ch); g.clip(); draw(i); g.restore(); } };
+  const cells = (draw) => (ctx) => { g = ctx; for (let i = 0; i < cols * rows; i++) { g.save(); g.translate((i % cols) * cw, Math.floor(i / cols) * ch); g.beginPath(); g.rect(0, 0, cw, ch); g.clip(); draw(i); g.restore(); } };
 
   const back = canvasTexture(cols * cw, rows * ch, cells((i) => {
-    const wall = ['#d9c39a', '#cdb894', '#cbb48c', '#d6c6a8', '#c4ae86', '#cbb796', '#e2c99c', '#bfb5a2'][i];
+    const wall = ['#d9c39a', '#cdb894', '#cbb48c', '#d6c6a8', '#c4ae86', '#cbb796', '#e2c99c', '#bfb5a2', '#e0c79c', '#d8c8a4', '#a98a64', '#d2d0c4'][i];
     const s = g.createLinearGradient(0, 0, 0, ch); s.addColorStop(0, wall); s.addColorStop(0.7, '#8f785a'); s.addColorStop(1, '#4c3d30');
     g.fillStyle = s; g.fillRect(0, 0, cw, ch);
     const B = [70, 122, 174];
     if (i === 3) { for (const y of [22, 116]) { g.fillStyle = '#70706c'; g.fillRect(4, y, cw - 8, 4); row(0, 10, cw - 6, -10, 44, 10, (x, _, w) => shirt(x, y + 11, w, 74, pick(clothC))); } }
     else if (i === 5) { for (const y of [88, 176]) { board(y); row(y, 14, cw - 8, 12, 44, 16, (x, b, w) => bag(x, b, w, w * 0.95, pick(bagC))); } }
+    else if (i === 9) eatery();
     else for (const y of B) {
       board(y, i === 2 ? '#5c4232' : '#7a5c40');
       if (i === 0) row(y, 8, cw - 6, 6, 46, 10, (x, b, w) => { const f = pick(fruits); g.fillStyle = '#b58f58'; g.fillRect(x, b - 12, w, 12); for (let q = 0; q < 2; q++) for (let k = 0; k < 4 - q; k++) ball(x + 7 + q * 5 + k * 11, b - 14 - q * 9, 7, f[0], f[1]); });
       else if (i === 2) row(y, 8, cw - 8, 1, 6, 7, (x, b, w) => { const h = 30 + rnd() * 11; g.fillStyle = pick(bookC); g.fillRect(x, b - h, w, h); g.fillStyle = 'rgba(255,240,200,0.55)'; g.fillRect(x + 1, b - h * 0.8, w - 2, 2); g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x + w - 1.5, b - h, 1.5, h); });
       else if (i === 6) row(y, 10, cw - 8, 8, 28, 6, (x, b, w) => jar(x, b, w, 34, pick(candyC)));
       else if (i === 7) row(y, 10, cw - 20, 24, 30, 14, (x, b, w) => pot(x, b, w, pick(['#a8acb0', '#8a8e92', '#b8432e', '#c08850', '#5c6a74'])));
+      else if (i === 8) row(y, 10, cw - 8, 7, 30, 16, (x, b, w) => loaf(x, b, w));
+      else if (i === 10) row(y, 12, cw - 12, 9, 18, 8, (x, b, w) => (rnd() < 0.6 ? cup(x, b, w) : bottle(x, b, w * 0.6)));
+      else if (i === 11) row(y, 10, cw - 8, 8, 40, 14, (x, b, w) => fishcake(x, b, w));
       else row(y, 8, cw - 8, 4, i === 4 ? 24 : 18, 12, (x, b, w) => boxy(x, b, w, 24 + rnd() * 16, pick(i === 4 ? teaC : giftC)));
     }
     // 電灯の明るさと、奥の暗がり
@@ -397,10 +445,14 @@ export function buildShopInteriorAtlas() {
   const front = canvasTexture(cols * cw, rows * ch, cells((i) => {
     g.clearRect(0, 0, cw, ch);
     // 手前の台（布をかけた段）
-    const top = i === 3 ? 206 : 178, c = ['#7a5a36', '#8c3a34', '#5c4232', '#6c6256', '#39503c', '#7c6a4c', '#a8443a', '#55595a'][i];
+    const top = i === 3 ? 206 : 178, c = ['#7a5a36', '#8c3a34', '#5c4232', '#6c6256', '#39503c', '#7c6a4c', '#a8443a', '#55595a', '#8a6238', '#6a3a26', '#5a3a26', '#e4e4de'][i];
     g.fillStyle = c; g.fillRect(0, top, cw, ch - top);
     const s = g.createLinearGradient(0, top, 0, ch); s.addColorStop(0, 'rgba(255,255,255,0.22)'); s.addColorStop(0.2, 'rgba(0,0,0,0)'); s.addColorStop(1, 'rgba(0,0,0,0.45)'); g.fillStyle = s; g.fillRect(0, top, cw, ch - top);
-    if (i === 0) row(top, 6, cw - 6, 8, 62, 14, (x, b, w) => { const f = pick(fruits); g.fillStyle = '#c49a5e'; g.fillRect(x, b - 14, w, 16); g.fillStyle = 'rgba(70,40,16,0.4)'; g.fillRect(x, b - 6, w, 2); for (let q = 0; q < 3; q++) for (let k = 0; k < Math.floor((w - q * 12) / 14); k++) ball(x + 9 + q * 7 + k * 14, b - 18 - q * 11, 8.5, f[0], f[1]); if (rnd() < 0.5) card(x + 8, b + 8, pick(['みかん', 'りんご', '柿', '大根', 'レモン'])); });
+    if (i === 8) row(top, 10, cw - 8, 12, 58, 20, (x, b, w) => { g.fillStyle = '#b98f58'; g.fillRect(x, b - 9, w, 10); for (let k = 0; k < 3; k++) loaf(x + 3 + k * (w - 6) / 3, b - 8, (w - 10) / 3, false); if (rnd() < 0.5) card(x + 6, b + 24, pick(['食パン', 'あんぱん', 'メロン', 'クリーム'])); });
+    else if (i === 9) { for (let x = 26; x < cw - 40; x += 74) { g.fillStyle = '#2e2420'; g.fillRect(x + 18, top - 8, 5, ch); g.fillStyle = '#a8322a'; g.beginPath(); g.ellipse(x + 20, top - 10, 21, 7, 0, 0, 7); g.fill(); } }
+    else if (i === 10) for (const x of [40, 190, 340]) { g.fillStyle = '#7a5236'; g.fillRect(x - 8, top - 6, 76, 8); cup(x + 6, top - 6, 20); cup(x + 38, top - 6, 18); g.fillStyle = '#4a6b3c'; g.beginPath(); g.arc(x + 32, top - 26, 9, 0, 7); g.fill(); g.fillStyle = '#e8e2d4'; g.fillRect(x + 28, top - 18, 9, 12); }
+    else if (i === 11) row(top, 10, cw - 10, 10, 66, 16, (x, b, w) => { g.fillStyle = '#eef2f4'; g.fillRect(x, b - 8, w, 9); for (let k = 0; k < 3; k++) fishcake(x + 3 + k * (w - 6) / 3, b - 7, (w - 10) / 3); if (rnd() < 0.6) card(x + 8, b + 24, pick(['ちくわ', '板かまぼこ', 'じゃこ天', '干物'])); });
+    else if (i === 0) row(top, 6, cw - 6, 8, 62, 14, (x, b, w) => { const f = pick(fruits); g.fillStyle = '#c49a5e'; g.fillRect(x, b - 14, w, 16); g.fillStyle = 'rgba(70,40,16,0.4)'; g.fillRect(x, b - 6, w, 2); for (let q = 0; q < 3; q++) for (let k = 0; k < Math.floor((w - q * 12) / 14); k++) ball(x + 9 + q * 7 + k * 14, b - 18 - q * 11, 8.5, f[0], f[1]); if (rnd() < 0.5) card(x + 8, b + 8, pick(['みかん', 'りんご', '柿', '大根', 'レモン'])); });
     else if (i === 1) row(top, 14, cw - 14, 26, 32, 22, (x, b, w) => { const k = rnd(); if (k < 0.4) boxy(x, b, w, 34 + rnd() * 22, pick(giftC)); else if (k < 0.7) { ball(x + w / 2, b - w * 0.42, w * 0.42, pick(['#3e6a94', '#d8cfb8', '#8a4a38'])); g.fillStyle = '#d8cfb8'; g.fillRect(x + w * 0.36, b - w * 0.98, w * 0.28, 8); } else pot(x, b, w, pick(['#e8e2d2', '#54789a', '#8c5a3c'])); });
     else if (i === 2) row(top, 12, cw - 12, 16, 38, 12, (x, b, w) => { if (rnd() < 0.6) { boxy(x, b, w, w * 1.35, pick(bookC)); g.strokeStyle = 'rgba(255,240,200,0.5)'; g.lineWidth = 1.5; g.strokeRect(x + 4, b - w * 1.35 + 4, w - 8, w * 1.35 - 8); } else for (let k = 0; k < 5; k++) { g.fillStyle = pick(bookC); g.fillRect(x + rnd() * 4, b - 8 - k * 8, w, 7); g.fillStyle = 'rgba(255,250,235,0.7)'; g.fillRect(x + w - 6, b - 7 - k * 8, 5, 5); } });
     else if (i === 3) for (const x of [28, 170, 318]) { g.fillStyle = '#5a4a3c'; g.fillRect(x + 43, 170, 5, 38); g.fillRect(x + 26, 204, 40, 4); ball(x + 46, 40, 8, '#d8c4a4'); shirt(x, 52, 92, 124, pick(clothC)); }
@@ -433,11 +485,11 @@ export function shopGlass(mat, atlas, w = 5.2, h = 2.3) {
         vRoom = vec3(dot(rV, normalize(cross(vec3(0.0, 1.0, 0.0), rN))), rV.y, -dot(rV, rN));`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vRoom; uniform sampler2D uFront; vec4 roomTexel;
-      vec2 roomAt(vec2 p, vec2 cell) { p.x = 1.0 - abs(1.0 - mod(p.x, 2.0)); return (cell + clamp(p, 0.004, 0.996)) / vec2(4.0, 2.0); }`)
+      vec2 roomAt(vec2 p, vec2 cell) { p.x = 1.0 - abs(1.0 - mod(p.x, 2.0)); return (cell + clamp(p, 0.004, 0.996)) / vec2(4.0, 3.0); }`)
       .replace('#include <map_fragment>', `
-      vec2 rq = vMapUv * vec2(4.0, 2.0), cell = floor(rq), rp = rq - cell;
+      vec2 rq = vMapUv * vec2(4.0, 3.0), cell = floor(rq), rp = rq - cell;
       vec2 rs = clamp(vRoom.xy / max(vRoom.z, 0.05), vec2(-6.0), vec2(6.0)) / vec2(${w.toFixed(2)}, ${h.toFixed(2)});
-      vec2 gx = dFdx(rq) / vec2(4.0, 2.0), gy = dFdy(rq) / vec2(4.0, 2.0);
+      vec2 gx = dFdx(rq) / vec2(4.0, 3.0), gy = dFdy(rq) / vec2(4.0, 3.0);
       vec2 pb = rp + rs * 1.0, pf = rp + rs * 0.3;
       vec4 bk = textureGrad(map, roomAt(pb, cell), gx, gy), fr = textureGrad(uFront, roomAt(pf, cell), gx, gy);
       bk.rgb *= mix(1.0, 0.3, smoothstep(0.0, -0.25, pb.y)) * mix(1.0, 0.55, smoothstep(1.0, 1.3, pb.y));

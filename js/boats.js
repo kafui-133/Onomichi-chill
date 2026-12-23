@@ -1,6 +1,8 @@
 // 尾道水道を行き交う船：渡船（向島との往復）、小さな漁船、ゆっくりの貨物船
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { litMaterial } from './lookMaterials.js';
+import { ONOMICHI } from './look.js';
 import { SEA_LEVEL } from './world.js';
 import { FERRY_ROUTES, BOUNDS, straitAt } from './townMap.js';
 import { glowTexture, rand, pick } from './util.js';
@@ -46,36 +48,65 @@ function buildBoat(type) {
   if (type === 'ferry') {
     // 尾道の渡船：車も乗せる平たい両頭船。甲板の両わきに手すりと客室の屋根、片側に高い操舵室、両端に車の渡り板
     len = 16; beam = 7;
-    const white = lam(0xe9e6de), blue = lam(0x2f6aa8), dark = lam(0x2a3038), rail = lam(0xd8d6ce), deckM = lam(0x6a6e72), glass = lam(0x34424e);
-    const hull = new THREE.Mesh(hullGeometry(len, beam, 1.5, { bow: 0.18, doubleEnded: true }), white);
-    hull.position.y = -0.4;
-    const stripe = new THREE.Mesh(hullGeometry(len * 1.005, beam * 1.005, 0.35, { bow: 0.18, doubleEnded: true }), blue);
-    stripe.position.y = -0.25;
-    g.add(hull, stripe);
-    box(len * 0.82, 0.06, beam * 0.86, deckM, 0, 1.12, 0);                       // 甲板（車の通るところ）
+    const paint = (c, o = {}) => lam(c, { plain: true, ...(ONOMICHI ? { roughness: 0.45 } : {}), ...o });   // 船のペンキ：つやのある無地
+    const white = paint(0xe9e6de), blue = paint(0x2f6aa8), dark = paint(0x1e1f22), rail = paint(0xd8d6ce), deckM = paint(0x5f7466), red = paint(0x9a3a2c), wood = lam(0x9a7448), orange = paint(0xe2622a);
+    const glass = lam(0x34424e, { plain: true, ...(ONOMICHI ? { roughness: 0.12, metalness: 0.35 } : {}) });
+    const parts = new Map();   // 同じ色の部品は、まとめて1つの形にする（描く回数を増やさない）
+    const put = (geo, mat, x = 0, y = 0, z = 0) => { geo = geo.index ? geo.toNonIndexed() : geo; geo.translate(x, y, z); if (!parts.has(mat)) parts.set(mat, []); parts.get(mat).push(geo); };
+    const b = (w, h, d, mat, x, y, z) => put(new THREE.BoxGeometry(w, h, d), mat, x, y, z);
+    const tube = (r, h, mat, x, y, z, rx = 0, rz = 0) => { const t = new THREE.CylinderGeometry(r, r, h, 7); t.rotateX(rx); t.rotateZ(rz); put(t, mat, x, y, z); };
+    // 船体：下は赤い船底塗料、白い船腹に青い帯、ふちに黒い防舷ゴム
+    put(hullGeometry(len, beam, 1.5, { bow: 0.18, doubleEnded: true }), white, 0, -0.4);
+    put(hullGeometry(len * 0.985, beam * 0.95, 0.5, { bow: 0.18, doubleEnded: true }), red, 0, -0.42);
+    put(hullGeometry(len * 1.006, beam * 1.012, 0.26, { bow: 0.18, doubleEnded: true }), blue, 0, 0.55);
+    put(hullGeometry(len * 1.012, beam * 1.025, 0.14, { bow: 0.18, doubleEnded: true }), dark, 0, 0.98);
+    b(len * 0.82, 0.06, beam * 0.86, deckM, 0, 1.12, 0);                       // 甲板（車の通るところ）
+    for (const k of [-1, 1]) b(len * 0.8, 0.012, 0.09, rail, 0, 1.157, k * 1.15);   // 車の列の白線
+    const cabZ = beam / 2 - 0.7, out = 0.6;
     for (const sd of [-1, 1]) {
-      // 両わきの客室（窓の帯と屋根）と、手すり
-      box(len * 0.62, 1.9, 1.2, white, 0, 2.05, sd * (beam / 2 - 0.7));
-      box(len * 0.6, 0.6, 1.22, glass, 0, 2.35, sd * (beam / 2 - 0.7));
-      box(len * 0.66, 0.12, 1.5, rail, 0, 3.05, sd * (beam / 2 - 0.65));
-      for (let k = -3; k <= 3; k++) box(0.06, 1.0, 0.06, rail, k * 1.9, 1.65, sd * (beam / 2 - 0.15));
-      box(len * 0.75, 0.06, 0.06, rail, 0, 2.15, sd * (beam / 2 - 0.15));
-      // 車の渡り板（両端、少し持ち上げてある）
-      const ramp = box(1.6, 0.1, beam * 0.5, deckM, sd * (len / 2 + 0.2), 1.35, 0);
-      ramp.rotation.z = sd * 0.3;
-      // 船ばたの古タイヤ
-      for (let k = -2; k <= 2; k++) {
-        const t = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.12, 5, 10), dark);
-        t.position.set(k * 3, 0.55, sd * (beam / 2 + 0.05));
-        g.add(t);
+      // 両わきの客室：腰板・窓の列（丸みのないアルミの枠）・屋根。中に木の長いす
+      const z = sd * cabZ, L = len * 0.62;
+      b(L, 1.9, 1.2, white, 0, 2.05, z);
+      for (const face of [-1, 1]) {
+        const fz = z + face * (out + 0.005);
+        for (let k = 0; k < 6; k++) {
+          const x = (k - 2.5) * (L / 6.4);
+          b(L / 6.4 - 0.22, 0.74, 0.03, glass, x, 2.32, fz);
+          for (const [w, h, dx, dy] of [[L / 6.4 - 0.14, 0.05, 0, 0.39], [L / 6.4 - 0.14, 0.06, 0, -0.39], [0.05, 0.8, -(L / 12.8 - 0.09), 0], [0.05, 0.8, L / 12.8 - 0.09, 0], [0.035, 0.76, 0, 0]]) b(w, h, 0.06, rail, x + dx, 2.32 + dy, fz);
+        }
+        b(L, 0.16, 0.03, blue, 0, 1.62, fz);
       }
+      b(len * 0.66, 0.1, 1.5, rail, 0, 3.05, sd * (beam / 2 - 0.65));
+      b(len * 0.66, 0.14, 0.05, blue, 0, 3.04, sd * (beam / 2 + 0.11));
+      b(L * 0.5, 0.06, 0.34, wood, 0, 1.55, z - sd * (out + 0.2));                 // 甲板側の、木の長いす
+      for (const k of [-1, 0, 1]) b(0.06, 0.4, 0.3, rail, k * L * 0.22, 1.34, z - sd * (out + 0.2));
+      // 手すり（丸い管、上・中・下の3段）
+      for (let k = -4; k <= 4; k++) tube(0.03, 1.05, rail, k * 1.5, 1.65, sd * (beam / 2 - 0.05));
+      for (const y of [1.5, 1.83, 2.17]) tube(0.028, len * 0.75, rail, 0, y, sd * (beam / 2 - 0.05), 0, Math.PI / 2);
+      // 救命うき輪
+      for (const x of [-3.6, 3.6]) { const t = new THREE.TorusGeometry(0.3, 0.075, 7, 16); put(t, orange, x, 1.95, sd * (beam / 2 + 0.02)); }
+      // 車の渡り板（両端、少し持ち上げてある）と、すべり止めの桟、つり上げる柱
+      const plate = (w, h, d, mat, y) => { const g2 = new THREE.BoxGeometry(w, h, d); g2.translate(0, y, 0); return [g2, mat]; };
+      const slab = [plate(1.6, 0.1, beam * 0.5, deckM, 0)];
+      for (const e of [-1, 1]) { const g2 = new THREE.BoxGeometry(1.6, 0.16, 0.06); g2.translate(0, 0.06, e * beam * 0.25); slab.push([g2, orange]); }
+      for (let k = -2; k <= 2; k++) { const g2 = new THREE.BoxGeometry(0.05, 0.03, beam * 0.46); g2.translate(k * 0.3, 0.06, 0); slab.push([g2, rail]); }
+      for (const [g2, mat] of slab) { g2.rotateZ(sd * 0.3); put(g2, mat, sd * (len / 2 + 0.2), 1.35, 0); }
+      for (const e of [-1, 1]) tube(0.07, 2.2, rail, sd * (len / 2 - 1.1), 2.2, e * (beam * 0.25 + 0.25));
+      tube(0.05, beam * 0.5 + 0.5, rail, sd * (len / 2 - 1.1), 3.28, 0, Math.PI / 2);
+      // 船ばたの古タイヤ（船腹のまっすぐなところに、つるす綱）
+      for (let k = -2; k <= 2; k++) { put(new THREE.TorusGeometry(0.32, 0.12, 7, 14), dark, k * 2.3, 0.5, sd * (beam / 2 + 0.1)); b(0.03, 0.45, 0.03, dark, k * 2.3, 0.98, sd * (beam / 2 + 0.12)); }
     }
-    // 操舵室：片側の客室の上に、四方に窓
-    box(2.4, 1.5, 1.7, white, 1.5, 3.85, -(beam / 2 - 0.85));
-    box(2.42, 0.6, 1.72, glass, 1.5, 4.05, -(beam / 2 - 0.85));
-    box(2.7, 0.12, 2.0, rail, 1.5, 4.66, -(beam / 2 - 0.85));
-    const mast = box(0.08, 1.4, 0.08, rail, 1.5, 5.4, -(beam / 2 - 0.85));
-    mast.castShadow = false;
+    // 操舵室：片側の客室の上に、四方の窓・ひさし・レーダーと旗ざお
+    const wz = -(beam / 2 - 0.85);
+    b(2.4, 1.5, 1.7, white, 1.5, 3.85, wz);
+    for (const e of [-1, 1]) {
+      for (const k of [-1, 0, 1]) b(0.68, 0.62, 0.03, glass, 1.5 + k * 0.76, 4.1, wz + e * 0.855);
+      for (const k of [-1, 1]) b(0.03, 0.62, 0.72, glass, 1.5 + e * 1.205, 4.1, wz + k * 0.4);
+    }
+    b(2.44, 0.1, 1.74, blue, 1.5, 3.62, wz);
+    b(2.8, 0.1, 2.1, rail, 1.5, 4.66, wz);
+    tube(0.035, 1.6, rail, 1.5, 5.45, wz); b(0.9, 0.08, 0.12, rail, 1.5, 5.5, wz); tube(0.06, 0.4, dark, 0.8, 4.9, wz + 0.5);
+    for (const [mat, list] of parts) g.add(new THREE.Mesh(mergeGeometries(list), mat));
     lights.push([0xfff0c8, [0, 2.6, beam / 2 - 0.7], 6], [0xfff0c8, [0, 2.6, -beam / 2 + 0.7], 6], [0xffffff, [1.5, 6.1, -beam / 2 + 0.85], 3], [0x40ff70, [len / 2 - 1, 3.2, beam / 2 - 0.7], 2.5], [0xff4030, [len / 2 - 1, 3.2, -beam / 2 + 0.7], 2.5]);
   } else if (type === 'fishing') {
     len = 10; beam = 2.8;
