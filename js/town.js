@@ -12,7 +12,7 @@ import { lam, buildSignAtlas, buildRetroSignAtlas, buildShopInteriorAtlas, SHOP_
 import {
   DATA, SEA_Y, BOUNDS, terrainY, groundY, surfaceY, addTread, addSolid, inSolid, walkable, ROADS, OTHER_ROADS, ARCADE_ROADS, nearAnyRoad, samplePath, roadLength, pointAlong,
   STREET_SHOPS, demAt, ALLEYS, COAST, distToCoast, straitAt, RAILS, CROSSINGS, TRAIN_TRACKS, ROPEWAY, SUMMIT, BENCHES, FERRY_ROUTES, POIS, onOnomichiSide, nearestRoad, inBuilding,
-  ROOFS, DECKS, addUpper, SANDO, KOJI, walkRoute, TAKEDA_PLAZA, FUJI_BEND, UNDERPASSES, railGroundY, inUnderpassCut, SCHOOL, inSchoolYard, schoolLocal,
+  ROOFS, DECKS, addUpper, SANDO, KOJI, walkRoute, TAKEDA_PLAZA, FUJI_BEND, UNDERPASSES, railGroundY, inUnderpassCut, SCHOOL, inSchoolYard, schoolLocal, PLACES,
 } from './townMap.js';
 
 const SURFACE_LIFT = { asphalt: 0.05, tile: 0.07, stone: 0.09 };
@@ -125,6 +125,38 @@ const RAIL_GRID = (() => {
   return grid;
 })();
 /** 線路の中心から m より近いか（m は 8m まで） */
+/**
+ * 道の近く（端から m 以内、m は 2.5 まで）なら、その道を返す。nearAnyRoad と同じ答えを、6m のマスごとに
+ * 近くの線分だけを見て速く出す（何十万回も調べるところで使う）。other は、見えるだけの道（OTHER_ROADS）を調べるとき
+ */
+const ROAD_INDEX = {};
+export function roadNear(x, z, m, other = false) {
+  if (m > 2.5) throw new Error('roadNear: m は 2.5 まで');
+  const C = 6, name = other ? 'other' : 'main';
+  if (!ROAD_INDEX[name]) {
+    const map = ROAD_INDEX[name] = new Map();
+    for (const road of other ? OTHER_ROADS : ROADS) for (let i = 0; i < road.pts.length - 1; i++) {
+      const [ax, az] = road.pts[i], [bx, bz] = road.pts[i + 1], a = { x: ax, z: az }, b = { x: bx, z: bz }, dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz, half = road.width / 2, R = half + 2.6;
+      if (L2 < 1e-4) continue;
+      const seg = { x: a.x, z: a.z, dx, dz, L2, half, road };
+      for (let u = Math.floor((Math.min(a.x, b.x) - R) / C); u <= Math.floor((Math.max(a.x, b.x) + R) / C); u++) for (let v = Math.floor((Math.min(a.z, b.z) - R) / C); v <= Math.floor((Math.max(a.z, b.z) + R) / C); v++) {
+        // マスのまん中から遠い線分は入れない
+        const cx = (u + 0.5) * C, cz = (v + 0.5) * C, t = L2 ? Math.max(0, Math.min(1, ((cx - a.x) * dx + (cz - a.z) * dz) / L2)) : 0;
+        if (Math.hypot(cx - a.x - dx * t, cz - a.z - dz * t) > R + C * 0.71) continue;
+        const k = u * 100003 + v;
+        if (!map.has(k)) map.set(k, []);
+        map.get(k).push(seg);
+      }
+    }
+  }
+  const list = ROAD_INDEX[name].get(Math.floor(x / C) * 100003 + Math.floor(z / C));
+  if (list) for (const g of list) {
+    const t = g.L2 ? Math.max(0, Math.min(1, ((x - g.x) * g.dx + (z - g.z) * g.dz) / g.L2)) : 0, ex = x - g.x - g.dx * t, ez = z - g.z - g.dz * t, w = g.half + m;
+    if (w > 0 && ex * ex + ez * ez < w * w) return g.road;
+  }
+  return null;
+}
+
 function nearRail(x, z, m) {
   const r = Math.ceil(m / RAIL_CELL);
   const cx = Math.floor(x / RAIL_CELL), cz = Math.floor(z / RAIL_CELL);
@@ -416,6 +448,7 @@ export class Town {
     this._underpasses();
     this._smallShrines();
     this._jodoji();
+    this._moreHouses();
     this._train();
     this._mergeStatic();
     if (ONOMICHI) this._tileLarge();
@@ -1127,7 +1160,7 @@ export class Town {
           let u0 = (k / across) * uMax, u1 = ((k + 1) / across) * uMax;
           // 交差点の中では、ふちの白線を引かない（ふちが、ほかの車道の中に入っているところ）
           if (ONOMICHI && road.surface === 'asphalt' && (k === 0 || k === across - 1)) {
-            const o = k ? hw : -hw, inside = (p, n) => nearAnyRoad(p.x + n.x * o, p.z + n.z * o, -0.4)?.surface === 'asphalt';
+            const o = k ? hw : -hw, inside = (p, n) => roadNear(p.x + n.x * o, p.z + n.z * o, -0.4)?.surface === 'asphalt';
             if (inside(a, na) || inside(b, nb)) { if (k === 0) u0 = Math.min(u1, 0.2); if (k === across - 1) u1 = Math.max(u0, 0.8); }
           }
           // 上を向く面になる順番（左→右→右先→左先）
@@ -1915,6 +1948,148 @@ export class Town {
         addSolid(hx, hz, w, d, list[list.length - 1].rot);
       }
     }
+    this._placeHouses(list, r);
+    this.moreHouses = this._planHouses(walls, roofs);
+  }
+
+  /**
+   * 家の少ないところへ足す家を決める（建てるのは最後に _moreHouses で）。
+   * まず道の両わきに、道のほうを向いた家を並べ、そのあいだの空き地を、近くの道の向きにそろえて埋める。
+   * 町の配置を決める乱数の列（this.r）は使わない
+   */
+  _planHouses(walls, roofs) {
+    const r = seededRandom('more-houses'), list = [], bins = new Map(), CB = 16;
+    const keepOut = [...PLACES.map((q) => ({ x: q.x, z: q.z, m: 9 })), ...BENCHES.map((q) => ({ x: q.x, z: q.z, m: 7 })), ...STREET_SHOPS.map((q) => ({ x: q.x, z: q.z, m: 7 })), ...KOJI.map((q) => ({ x: q.x, z: q.z, m: 24 })),
+      ...POIS.map((q) => ({ x: q.x, z: q.z, m: /尾道城|美術館/.test(q.n || '') ? 34 : 12 })), { x: SUMMIT.deck.x, z: SUMMIT.deck.z, m: 60 }, { x: TAKEDA_PLAZA.x, z: TAKEDA_PLAZA.z, m: TAKEDA_PLAZA.r + 10 }, { x: ROPEWAY.base.x, z: ROPEWAY.base.z, m: 22 }, { x: ROPEWAY.top.x, z: ROPEWAY.top.z, m: 30 }, { x: 0, z: 0, m: 16 }];
+    const tryAt = (x, z, rot, w, d, gap = 0.9) => {
+      if (x < BOUNDS.x0 + 12 || x > BOUNDS.x1 - 12 || z < BOUNDS.z0 + 12 || z > BOUNDS.z1 - 12) return false;
+      const ground = terrainY(x, z), above = ground - SEA_Y, home = onOnomichiSide(x, z);
+      if (above < 1.5 || above > (home ? 62 : 16) || distToCoast(x, z) < (home ? 17 : 9)) return false;
+      if (inPrecinct(x, z, 6) || inStationFront(x, z) || inSchoolYard(x, z, 5) || nearRail(x, z, Math.max(w, d) / 2 + 4)) return false;
+      if (keepOut.some((k) => Math.hypot(k.x - x, k.z - z) < k.m)) return false;
+      const c = Math.cos(rot), sn = Math.sin(rot);
+      if (roadNear(x, z, 1) || roadNear(x, z, 1, true)) return false;
+      const i = Math.floor(x / CB), j = Math.floor(z / CB);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const q of bins.get((i + a) * 100003 + j + b) || []) {
+        // 長方形どうしの重なり（4つの軸で調べる）
+        const dx = q.x - x, dz = q.z - z, qc = Math.cos(q.rot), qs = Math.sin(q.rot);
+        const apart = [[c, -sn], [sn, c], [qc, -qs], [qs, qc]].some(([ax, az]) => {
+          const R = (e, f, W, D) => Math.abs(ax * e - az * f) * W / 2 + Math.abs(ax * f + az * e) * D / 2;
+          return Math.abs(dx * ax + dz * az) > R(c, sn, w, d) + R(qc, qs, q.w, q.d) + gap;
+        });
+        if (!apart) return false;
+      }
+      let lo = Infinity, hi = -Infinity;
+      // 細い小径が下を通りぬけないよう、およそ1m おきに調べる
+      const nu = Math.ceil(w + gap * 2), nv = Math.ceil(d + gap * 2);
+      for (let iu = 0; iu <= nu; iu++) for (let iv = 0; iv <= nv; iv++) {
+        const u = iu / nu * 2 - 1, v = iv / nv * 2 - 1, lx = u * (w / 2 + gap), lz = v * (d / 2 + gap), px = x + lx * c + lz * sn, pz = z - lx * sn + lz * c, y = terrainY(px, pz);
+        lo = Math.min(lo, y); hi = Math.max(hi, y);
+        if (roadNear(px, pz, 0.5) || roadNear(px, pz, 0.6, true) || inBuilding(px, pz) || inSolid(px, pz) || demAt(px, pz) < SEA_Y + 0.8) return false;
+      }
+      if (hi - lo > 4.2) return false;   // 急すぎる斜面
+      let h = above < 12 ? 5.4 + r() * 3.4 : 3.2 + r() * 2.8;
+      const cap = viewCap(x, z) - ground - 2.4;   // 家の窓からの眺めをふさがない
+      if (cap < 3) return false;
+      h = Math.min(h, cap);
+      const house = { x, z, y: ground - 3, w, h: h + 3, d, rot, roofH: 1.3 + r() * 0.8, wall: walls[Math.floor(r() * walls.length)], roof: roofs[Math.floor(r() * roofs.length)] };
+      const k = i * 100003 + j;
+      if (!bins.has(k)) bins.set(k, []);
+      bins.get(k).push(house); list.push(house);
+      return true;
+    };
+    // 道の両わき
+    for (const road of [...ROADS, ...OTHER_ROADS]) {
+      if (road.covered || road.width > 11) continue;
+      const pts = samplePath(road.pts, 1.5);
+      for (const sd of [-1, 1]) {
+        let wait = 1 + r() * 3;
+        for (const p of pts) {
+          if ((wait -= 1.5) > 0) continue;
+          const w = 5.4 + r() * 3.2, d = 5 + r() * 2.8, o = road.width / 2 + 1.5 + r() * 1.2 + d / 2;
+          const nx = -Math.sin(p.angle) * sd, nz = Math.cos(p.angle) * sd;
+          const high = terrainY(p.x, p.z) - SEA_Y;
+          if (r() < (high < 14 ? 0.1 : 0.22 + high / 130)) { wait = 5 + r() * 7; continue; }   // ところどころ空き地（上へ行くほど多い）
+          wait = tryAt(p.x + nx * o, p.z + nz * o, Math.atan2(-nx, -nz) + (r() - 0.5) * 0.06, w, d) ? w + 0.8 + r() * 1.8 : 1.5;
+        }
+      }
+    }
+    // 道のあいだ
+    for (let z = BOUNDS.z0 + 12; z < BOUNDS.z1 - 12; z += 9.5) for (let x = BOUNDS.x0 + 12; x < BOUNDS.x1 - 12; x += 9.5) {
+      const hx = x + (r() - 0.5) * 3, hz = z + (r() - 0.5) * 3, above = terrainY(hx, hz) - SEA_Y, k = r();
+      if (above < 1.5 || above > 45) continue;
+      const n = nearestRoad(hx, hz);
+      if (!n || n.inside > (above < 12 ? 75 : 26) || k > (above < 12 ? 0.8 : 0.5 - above / 150)) continue;
+      tryAt(hx, hz, Math.atan2(n.px - hx, n.pz - hz) + (r() - 0.5) * 0.12, 5.2 + r() * 3.4, 5 + r() * 2.8, 1.1);
+    }
+    return list;
+  }
+
+  /** 足す家（_planHouses）を建てる。ほかの物がすべて置かれたあとで、ぶつかるものはやめる */
+  _moreHouses() {
+    const lamps = new Set(this.lampPositions.map(([x, , z]) => Math.floor(x / 3) * 100003 + Math.floor(z / 3)));
+    const list = (this.moreHouses || []).filter((h) => {
+      const c = Math.cos(h.rot), s2 = Math.sin(h.rot);
+      for (let u = -1; u <= 1; u += 0.5) for (let v = -1; v <= 1; v += 0.5) {
+        const lx = u * (h.w / 2 + 0.6), lz = v * (h.d / 2 + 0.6), x = h.x + lx * c + lz * s2, z = h.z - lx * s2 + lz * c;
+        if (inSolid(x, z) || this.inStationArea?.(x, z)) return false;
+        if (Math.abs(u) < 0.9 && Math.abs(v) < 0.9 && lamps.has(Math.floor(x / 3) * 100003 + Math.floor(z / 3))) return false;
+      }
+      return !this.interactables.some((q) => Math.hypot(q.x - h.x, q.z - h.z) < 6);
+    });
+    for (const h of list) addSolid(h.x, h.z, h.w, h.d, h.rot);
+    this.moreHouses = list;
+    this.world.houseExtra = true;
+    this._placeHouses(list, seededRandom('more-houses-base'));
+    this.world.houseExtra = false;
+    this._yards(list);
+  }
+
+  /** 足した家の庭まわり：道に向いた側の塀か生け垣（玄関の前はあける）、門柱、庭木、鉢植え、室外機 */
+  _yards(list) {
+    let r = null;
+    const boxes = [], hedge = [], crowns = [], solid = [];
+    const BLOCK = ['#c9c5bb', '#b8b3a8', '#d6d0c2', '#a89a86'], POT = ['#b0563a', '#8a5a3a', '#6a7a8a', '#c8b89a'];
+    for (const h of list) {
+      r = seededRandom(`yard${Math.round(h.x * 10)},${Math.round(h.z * 10)}`);   // 家ごとに決める（画質や、まわりの家の数で変わらないように）
+      const c = Math.cos(h.rot), sn = Math.sin(h.rot), at = (lx, lz) => [h.x + lx * c + lz * sn, h.z - lx * sn + lz * c];
+      const ok = (x, z, m) => !roadNear(x, z, m) && !inSolid(x, z) && !inBuilding(x, z);
+      const kind = r(), gap = (r() - 0.5) * (h.w - 3), front = h.d / 2 + 1.05, tone = BLOCK[Math.floor(r() * 4)], leafy = kind < 0.32, wall = kind >= 0.32 && kind < 0.62;
+      if (leafy || wall) for (let u = -h.w / 2 + 0.45; u < h.w / 2; u += 0.9) {
+        if (Math.abs(u - gap) < 1.0) continue;
+        const [x, z] = at(u, front);
+        if (!ok(x, z, 0.15)) continue;
+        const y = groundY(x, z);
+        if (Math.abs(y - h.y - 3) > 1.4) continue;
+        solid.push([x, z, 0.9, leafy ? 0.4 : 0.13, h.rot]);
+        if (leafy) hedge.push({ x, y: y + 0.45, z, sx: 1.05, sy: 0.95, sz: 0.62, ry: h.rot, color: new THREE.Color().setHSL(0.27 + r() * 0.04, 0.38, 0.2 + r() * 0.05) });
+        else boxes.push({ x, y: y + 0.4, z, sx: 0.91, sy: 1.1, sz: 0.13, ry: h.rot, color: tone }, { x, y: y + 0.98, z, sx: 0.91, sy: 0.07, sz: 0.2, ry: h.rot, color: '#9a958a' });
+      }
+      if (wall) for (const e of [-0.95, 0.95]) { const [x, z] = at(gap + e, front); if (ok(x, z, 0.15)) boxes.push({ x, y: groundY(x, z) + 0.5, z, sx: 0.24, sy: 1.5, sz: 0.24, ry: h.rot, color: tone }); }
+      // 鉢植え（表の壁ぎわ）
+      if (r() < 0.5) for (let k = 0; k < 2 + Math.floor(r() * 2); k++) {
+        const [x, z] = at((r() - 0.5) * h.w * 0.8, h.d / 2 + 0.42), y = groundY(x, z), s2 = 0.24 + r() * 0.14;
+        if (roadNear(x, z, 0.1)) continue;
+        boxes.push({ x, y: y + s2 / 2, z, sx: s2, sy: s2, sz: s2, ry: h.rot, color: POT[Math.floor(r() * 4)] });
+        hedge.push({ x, y: y + s2 + 0.16, z, sx: s2 * 1.5, sy: 0.4, sz: s2 * 1.5, ry: r() * 6, color: r() < 0.3 ? ['#d84a6a', '#f0c030', '#e8e4f0'][Math.floor(r() * 3)] : '#4f7c3e' });
+      }
+      // 室外機（横の壁ぎわ）
+      if (r() < 0.45) { const sd = r() < 0.5 ? 1 : -1, [x, z] = at(sd * (h.w / 2 + 0.3), -h.d * 0.25), y = groundY(x, z); if (!roadNear(x, z, 0.1)) boxes.push({ x, y: y + 0.36, z, sx: 0.3, sy: 0.6, sz: 0.8, ry: h.rot, color: '#dcdcd6' }, { x: x + sd * 0.152 * c, y: y + 0.36, z: z - sd * 0.152 * sn, sx: 0.02, sy: 0.44, sz: 0.44, ry: h.rot, color: '#8d9298' }); }
+      // 庭木（家のかどの外。道・となりの家にかからないところだけ）
+      if (r() < 0.3) {
+        const s2 = 0.9 + r() * 0.6, [x, z] = at((r() < 0.5 ? 1 : -1) * (h.w / 2 + 0.9), (r() < 0.6 ? 1 : -1) * (h.d / 2 + 0.5)), y = groundY(x, z), H = 1.5 + r() * 0.9;
+        if (ok(x, z, 0.9) && y + H + s2 * 1.4 < viewCap(x, z)) {
+          boxes.push({ x, y: y + H / 2, z, sx: 0.13, sy: H, sz: 0.13, color: '#5e4a38' });
+          crowns.push({ x, y: y + H + s2 * 0.45, z, sx: s2, sy: s2, sz: s2, ry: r() * 6, color: new THREE.Color().setHSL(0.24 + r() * 0.07, 0.36, 0.2 + r() * 0.08) });
+        }
+      }
+    }
+    for (const q of solid) addSolid(...q);
+    this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 90 }), this._leafy(hedge, 'ball', { detail: 90 }), this._leafy(crowns, 'crown', { detail: 220 }));
+  }
+
+  /** 小さな家を建てる：壁・屋根・窓・石垣の土台 */
+  _placeHouses(list, rnd) {
     // 200m 四方ごとにまとめる（視野外のタイルは描かない）
     const bins = new Map();
     for (const h of list) {
@@ -1938,7 +2113,7 @@ export class Town {
       if (hi - lo < 0.5) continue;                        // 平らなところは、土台なし
       const top = Math.min(hi + 0.25, ground + 0.9), bot = lo - 0.6;
       if (top - bot < 0.8) continue;
-      sc.setHSL(0.09 + this.r() * 0.04, 0.08 + this.r() * 0.06, 0.5 + this.r() * 0.12);
+      sc.setHSL(0.09 + rnd() * 0.04, 0.08 + rnd() * 0.06, 0.5 + rnd() * 0.12);
       let u = 0;
       for (let i = 0; i < 4; i++) {
         const [ax, az] = corners[i], [bx, bz] = corners[(i + 1) % 4], L = Math.hypot(bx - ax, bz - az);
@@ -2045,7 +2220,7 @@ export class Town {
     const roofMat = skin('roof', { color: 0xffffff, vertexColors: true });
     const hisaGeo = new THREE.BoxGeometry(1, 0.08, 1);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color(), v = new THREE.Vector3(), s = new THREE.Vector3();
-    this.houseLOD = [];
+    this.houseLOD ||= [];
     for (const list of binList) {
       if (!list.roofMesh) continue;
       const byKind = { gable: [], hip: [] }, hisa = [];
@@ -2360,6 +2535,13 @@ export class Town {
     const simpleGeo = this._fluffGeo('far-tree', [[0, 0, 0, 1, 0]], 0, 0, 0.62);
     const leafy = (list, geo, opts = {}) => { const g = instancedChunks(list, this.leafMat, { ...opts, geo }); g.traverse((o) => { if (o.isInstancedMesh) o.customDepthMaterial = this.leafDepth; }); return g; };
     const mat = lam(0xffffff);
+    // 足した家の場所に立つ木は、とりのぞく
+    if (this.moreHouses?.length) {
+      const near = new Map(), key = (x, z) => Math.floor(x / 10) * 100003 + Math.floor(z / 10);
+      for (const h of this.moreHouses) { const k = key(h.x, h.z); if (!near.has(k)) near.set(k, []); near.get(k).push(h); }
+      const clear = (b) => { for (let a = -10; a <= 10; a += 10) for (let c = -10; c <= 10; c += 10) for (const h of near.get(key(b.x + a, b.z + c)) || []) if (Math.hypot(h.x - b.x, h.z - b.z) < Math.max(h.w, h.d) * 0.55 + b.sx * 0.75) return false; return true; };
+      for (const l of [broad, pines, shrubs]) { const keep = l.filter(clear); l.length = 0; for (const b of keep) l.push(b); }
+    }
     const townTrees = broad.filter((b) => !b.far && b.y - SEA_Y < 50), forestTrees = broad.filter((b) => b.far || b.y - SEA_Y >= 50);
     // 町の木は、幹が見えるくらい樹冠を持ち上げる（窓からの眺めをふさがない範囲で）
     for (const b of townTrees) b.y += Math.max(0, Math.min(b.sx * 0.22, viewCap(b.x, b.z) - (b.y + b.sy) - 0.3));
@@ -5741,12 +5923,12 @@ export class Town {
    * （床が車道の上にギザギザに重ならないように）。put(四隅) を呼ぶ。道にかからないマスなら false を返す
    */
   _besideRoad(x, z, cell, lift, put, skip = null) {
-    if (!nearAnyRoad(x + cell / 2, z + cell / 2, cell * 0.75)) return false;
+    if (!roadNear(x + cell / 2, z + cell / 2, cell * 0.75)) return false;
     const s2 = Math.min(cell, quality.s.people < 1 ? 1 : 0.5);
-    const P = (px, pz) => [px, groundY(px, pz) + (nearAnyRoad(px, pz, 0.12) ? Math.min(0, lift) : lift), pz];
+    const P = (px, pz) => [px, groundY(px, pz) + (roadNear(px, pz, 0.12) ? Math.min(0, lift) : lift), pz];
     for (let u = x; u < x + cell - 0.01; u += s2) for (let v = z; v < z + cell - 0.01; v += s2) {
       const c = [[u, v], [u, v + s2], [u + s2, v + s2], [u + s2, v]];
-      if (skip?.(u + s2 / 2, v + s2 / 2) || c.every(([a, b]) => nearAnyRoad(a, b, -0.25))) continue;
+      if (skip?.(u + s2 / 2, v + s2 / 2) || c.every(([a, b]) => roadNear(a, b, -0.25))) continue;
       put(c.map(([a, b]) => P(a, b)));
     }
     return true;
