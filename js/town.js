@@ -144,6 +144,8 @@ const SPECIAL_SHOPS = {
     { f: 0.7, side: 1, type: 'cafe', style: 'bath', name: '大和湯' }],
   '一番街': [{ f: 0.55, side: 1, type: 'bakery', name: 'パン屋 あさなぎ' }, { f: 0.3, side: -1, type: 'cafe', name: '尾道マロン珈琲' }],
 };
+/** 決まったお店の、店の中の絵（buildShopInteriorAtlas の番号） */
+const SPECIAL_INTERIOR = { bakery: 8, ramen: 9, cafe: 10, kamaboko: 11, sweets: 6 };
 const VENDING_COLORS = [0xc8302a, 0x2a5aa8, 0xf2f0ea, 0x3a8a4a];
 
 /**
@@ -557,9 +559,9 @@ export class Town {
 
   /** 坂の家の屋根・石段・木：近くのまとまりは細かい形、遠くは軽い形 */
   swapLOD(cam) {
-    for (const list of [this.houseLOD, this.stairLOD, this.treeLOD]) for (const L of list || []) {
+    for (const list of [this.houseLOD, this.stairLOD, this.treeLOD, this.world.smallLOD]) for (const L of list || []) {
       const near = Math.hypot(cam.x - L.x, cam.z - L.z) - L.r < (L.d || 110);
-      if (L.near[0].visible !== near) { for (const m of L.near) m.visible = near; L.far.visible = !near; }
+      if (L.near[0].visible !== near) { for (const m of L.near) m.visible = near; if (L.far) L.far.visible = !near; }
     }
   }
 
@@ -795,6 +797,7 @@ export class Town {
         for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) cutCells.add((i + a) * 100003 + (j + b));
       }
     }
+    const seaward = this.seaward = this._shoreSide();
     for (let tj = 0; tj < nz - 1; tj += T) {
       for (let ti = 0; ti < nx - 1; ti += T) {
         const cx = x0 + (ti + T / 2) * step, cz = z0 + (tj + T / 2) * step;
@@ -829,6 +832,7 @@ export class Town {
         geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
         geo.setIndex(idx);
         geo.computeVertexNormals();
+        this._trimShore(geo, seaward);
         const mesh = new THREE.Mesh(geo, mat);
         mesh.receiveShadow = true;
         this.group.add(mesh);
@@ -856,6 +860,72 @@ export class Town {
       mesh.receiveShadow = true;
       this.group.add(mesh);
     }
+  }
+
+  /** 海岸線（岸壁の線）の、海側かどうかを調べる関数を返す。近くに海岸線がなければ false */
+  _shoreSide() {
+    const cell = 12, bins = new Map(), key = (i, j) => i * 100003 + j;
+    for (const line of COAST) {
+      // 線のどちら側が陸かは、線ぜんたいの多数決で決める（短い線分ごとに測ると、角でまちがえる）
+      let vote = 0;
+      const segs = [];
+      for (let i = 0; i < line.length - 1; i++) {
+        const [ax, az] = line[i], [bx, bz] = line[i + 1], L = Math.hypot(bx - ax, bz - az);
+        if (L < 0.01) continue;
+        const nx = -(bz - az) / L, nz = (bx - ax) / L, mx = (ax + bx) / 2, mz = (az + bz) / 2;
+        vote += Math.sign(terrainY(mx + nx * 8, mz + nz * 8) - terrainY(mx - nx * 8, mz - nz * 8)) * L;
+        segs.push({ ax, az, dx: bx - ax, dz: bz - az, L2: L * L, nx, nz });
+      }
+      for (const g of segs) {
+        if (vote > 0) { g.nx = -g.nx; g.nz = -g.nz; }   // 法線を、海のほうへ
+        const x0 = Math.min(g.ax, g.ax + g.dx), x1 = Math.max(g.ax, g.ax + g.dx), z0 = Math.min(g.az, g.az + g.dz), z1 = Math.max(g.az, g.az + g.dz);
+        for (let i = Math.floor(x0 / cell) - 1; i <= Math.floor(x1 / cell) + 1; i++) for (let j = Math.floor(z0 / cell) - 1; j <= Math.floor(z1 / cell) + 1; j++) { const k = key(i, j); if (!bins.has(k)) bins.set(k, []); bins.get(k).push(g); }
+      }
+    }
+    return (x, z) => {
+      const list = bins.get(key(Math.floor(x / cell), Math.floor(z / cell)));
+      if (!list) return false;
+      let best = Infinity, side = 0;
+      for (const g of list) {
+        const t = Math.max(0, Math.min(1, ((x - g.ax) * g.dx + (z - g.az) * g.dz) / g.L2)), ex = x - g.ax - g.dx * t, ez = z - g.az - g.dz * t, d = Math.hypot(ex, ez), sd = ex * g.nx + ez * g.nz;
+        if (d < best - 1e-4) { best = d; side = sd; } else if (d < best + 1e-4) side += sd;   // 角では、両どなりの線分を合わせて決める
+      }
+      return side > 0.05;
+    };
+  }
+
+  /** 地面の網目のうち、岸壁の線より海側へ、水の上に突き出した切れはしを取りのぞく（見た目だけ。高さの計算や当たり判定はそのまま） */
+  _trimShore(geo, seaward) {
+    const p = geo.attributes.position, ix = geo.index.array, keep = [], names = ['position', 'normal', 'color', 'uv'], add = { position: [], normal: [], color: [], uv: [] };
+    const N = 6;
+    let next = p.count;
+    for (let i = 0; i < ix.length; i += 3) {
+      const t = [ix[i], ix[i + 1], ix[i + 2]], ys = t.map((k) => p.getY(k));
+      if (Math.min(...ys) > SEA_Y + 0.6 || Math.max(...ys) < SEA_Y - 0.2) { keep.push(...t); continue; }
+      // 海と陸にまたがる三角形：細かく分けて、海側で水の上に出ている分だけ捨てる
+      const small = [];
+      const P = (a, b) => [1 - (a + b) / N, a / N, b / N];
+      for (let a = 0; a < N; a++) for (let b = 0; b < N - a; b++) {
+        small.push([P(a, b), P(a + 1, b), P(a, b + 1)]);
+        if (a + b < N - 1) small.push([P(a + 1, b), P(a + 1, b + 1), P(a, b + 1)]);
+      }
+      const at = (w, get) => w[0] * get(t[0]) + w[1] * get(t[1]) + w[2] * get(t[2]);
+      const left = small.filter((q) => {
+        return !(Math.max(...q.map((w) => at(w, (k) => p.getY(k)))) > SEA_Y - 0.2 && q.some((w) => seaward(at(w, (k) => p.getX(k)), at(w, (k) => p.getZ(k)))));
+      });
+      if (left.length === small.length) { keep.push(...t); continue; }
+      for (const q of left) for (const w of q) {
+        for (const n of names) { const A = geo.attributes[n]; for (let c = 0; c < A.itemSize; c++) add[n].push(at(w, (k) => A.array[k * A.itemSize + c])); }
+        keep.push(next++);
+      }
+    }
+    if (next === p.count) return;
+    for (const n of names) {
+      const A = geo.attributes[n], arr = new Float32Array(A.array.length + add[n].length);
+      arr.set(A.array); arr.set(add[n], A.array.length);
+      geo.setAttribute(n, new THREE.BufferAttribute(arr, A.itemSize));
+    }
+    geo.setIndex(keep);
   }
 
   /** 海岸線にそって、岸壁（コンクリートの垂直な壁）を立てる */
@@ -889,9 +959,11 @@ export class Town {
         let nx = -(bz - az) / len, nz = (bx - ax) / len;
         const mx = (ax + bx) / 2, mz = (az + bz) / 2;
         if (terrainY(mx + nx * 6, mz + nz * 6) < terrainY(mx - nx * 6, mz - nz * 6)) { nx = -nx; nz = -nz; } // 陸のほうへ
-        const W = 5;
-        const ia = [ax + nx * W, groundY(ax + nx * W, az + nz * W) + 0.03, az + nz * W];
-        const ib = [bx + nx * W, groundY(bx + nx * W, bz + nz * W) + 0.03, bz + nz * W];
+        // 帯の幅は 5m。細い突堤などで反対側の海へはみ出すときは、岸の中におさまるまでせばめる
+        const fit = (x, z) => { for (let w = 0.5; w <= 5; w += 0.5) if (this.seaward(x + nx * w, z + nz * w)) return w - 0.5; return 5; };
+        const Wa = fit(ax, az), Wb = fit(bx, bz);
+        const ia = [ax + nx * Wa, groundY(ax + nx * Wa, az + nz * Wa) + 0.03, az + nz * Wa];
+        const ib = [bx + nx * Wb, groundY(bx + nx * Wb, bz + nz * Wb) + 0.03, bz + nz * Wb];
         const dq = [[ax, ta + 0.03, az], ia, ib, [bx, tbb + 0.03, bz]];
         deck.quad(...dq, deckC, groundUV(dq));
       }
@@ -1387,7 +1459,7 @@ export class Town {
 
   // ---------- 建物（OpenStreetMap の輪郭を立ち上げる） ----------
   _buildings() {
-    const tbTown = new TriBatch(), tbStation = new TriBatch();
+    const tbTown = new TriBatch(), tbStation = new TriBatch(), tbBlock = new TriBatch();
     const facadeWin = [], facadeSlab = [];
     const houseWin = [], houseFrame = [], houseDoor = [], houseBits = [], laundry = [];
     const roofTb = new TriBatch();   // 瓦屋根（瓦の列のテクスチャをくり返して貼る）
@@ -1470,6 +1542,11 @@ export class Town {
         continue;
       }
       const wc = new THREE.Color(schoolB ? '#ecebe4' : station ? '#efede6' : u2 ? '#5a6068' : templeHall ? ['#5a3e2c', '#4e3626', '#634430'][Math.floor(r() * 3)] : walls[Math.floor(r() * walls.length)]);
+      // 鉄筋コンクリートらしい大きな建物（学校・3階建て以上・広い建物）は、塗り壁にする。焦げ茶の板壁の色は、タイルの色に
+      if (ONOMICHI && !station && !templeHall && !u2 && (schoolB || top - yMin >= 10 || area >= 260)) {
+        tb = tbBlock;
+        if (wc.r > wc.b * 1.9) wc.set(['#b8a894', '#a99a88', '#c2ab93', '#9c948a'][Math.abs(Math.round(pcx * 3 + pcz)) % 4]);
+      }
       roofTile = templeHall ? new THREE.Color(['#353a42', '#3c4148', '#2f343b'][Math.floor(r() * 3)]) : roofTiles[Math.floor(r() * roofTiles.length)];
       let wu = 0;
       for (let i = 0; i < poly.length; i++) {
@@ -1516,7 +1593,7 @@ export class Town {
             const closed = r() < 0.3;
             if (!closed) { r(); r(); }   // 町の並びを決める乱数の進みぐあいを、前と同じにそろえる
             // 間口を 5m ほどごとに分けて、ガラス戸ごしの店の中（商店街と同じ、奥行きの見える絵）かシャッターにする
-            const n2 = Math.max(1, Math.round(w / 4.9)), mw = w / n2, kind = Math.floor(shopR() * SHOP_INTERIOR_KINDS);
+            const n2 = Math.max(1, Math.round(w / 4.9)), mw = w / n2, kind = Math.floor(shopR() * (SHOP_INTERIOR_KINDS + 4));
             for (let q = 0; q < n2; q++) {
               const u = (q + 0.5) * mw - w / 2, qx = mx0 + dx * u, qz = mz0 + dz * u, shut = closed || (n2 > 1 && shopR() < 0.2), v = 0.86 + shopR() * 0.14;
               if (shut) {
@@ -1528,7 +1605,7 @@ export class Town {
                 facadeSlab.push({ x: qx + ox * 0.1, y: yMin + 2.55, z: qz + oz * 0.1, sx: mw - 0.1, sy: 0.09, sz: 0.08, ry: bry, color: '#3a3a36' });
               }
             }
-            townSign.addOriented(mx0 + ox * 0.175, yMin + 3.35, mz0 + oz * 0.175, oz, -ox, Math.min(w - 0.1, 2.9), 0.58, signAtlas.uv(Math.floor(shopR() * 64)));
+            townSign.addOriented(mx0 + ox * 0.175, yMin + 3.35, mz0 + oz * 0.175, oz, -ox, Math.min(w - 0.1, 2.9), 0.58, signAtlas.of(closed ? -1 : kind, Math.floor(shopR() * 64)));
             facadeSlab.push({ x: mx0 + ox * 0.55, y: yMin + 2.85, z: mz0 + oz * 0.55, sx: w, sy: 0.08, sz: 1.1, ry: bry, rx: 0.25, color: ['#c8402a', '#2a5a8a', '#3a7a4a', '#d8a030', '#8a3a5a', '#e8e4d8'][Math.floor(r() * 6)] });
             facadeSlab.push({ x: mx0 + ox * 0.1, y: yMin + 3.35, z: mz0 + oz * 0.1, sx: Math.min(w, 5), sy: 0.66, sz: 0.12, ry: bry, color: ['#f2efe6', '#2a2a2a', '#c8302a', '#1f4f9a'][Math.floor(r() * 4)] });
           }
@@ -1600,7 +1677,8 @@ export class Town {
       // 低い家（1〜2階）：昼も見える窓（白い枠に暗いガラス、ときどき格子）と、いちばん長い壁に玄関の戸。
       // 夜は、そのうちのいくつかが灯る
       const lowHouse = !station && !templeHall && !u2 && !schoolB && (top - yMin < 7.5 || area < 60);
-      if (lowHouse && houseWin.length < maxHouseWin) {
+      if (lowHouse) {
+        const r = houseWin.length < maxHouseWin ? this.r : lateR;   // 上限をこえた家にも窓をつける（町の並びを決める乱数は動かさない）
         const ccw = signedArea(poly) > 0;
         let best = 0, bi = 0;
         for (let i = 0; i < poly.length; i++) { const L = Math.hypot(poly[(i + 1) % poly.length][0] - poly[i][0], poly[(i + 1) % poly.length][1] - poly[i][1]); if (L > best) { best = L; bi = i; } }
@@ -1628,10 +1706,11 @@ export class Town {
               }
               if (r() < 0.15) continue;
               const wx = ax + (bx - ax) * t, wz = az + (bz - az) * t;
-              houseWin.push({ x: wx + ox * 0.05, y: fy, z: wz + oz * 0.05, sx: 1.0, sy: 0.9, sz: 1, ry });
+              houseWin.push({ x: wx + ox * 0.085, y: fy, z: wz + oz * 0.085,   // 枠の箱の前の面（0.07）より手前に
+                sx: 1.0, sy: 0.9, sz: 1, ry });
               houseFrame.push({ x: wx + ox * 0.04, y: fy, z: wz + oz * 0.04, sx: 1.16, sy: 1.06, sz: 0.06, ry, color: koshi ? '#5a3e2c' : '#e8e4da' });
               if (koshi && f === 0) for (let q = -2; q <= 2; q++) houseFrame.push({ x: wx + ox * 0.09 + dx * q * 0.2, y: fy, z: wz + oz * 0.09 + dz * q * 0.2, sx: 0.04, sy: 0.9, sz: 0.04, ry, color: '#4a3424' });
-              if (r() < 0.4) winList.push({ x: wx + ox * 0.08, y: fy, z: wz + oz * 0.08, sx: 0.95, sy: 0.85, sz: 1, ry });
+              if (r() < 0.4) winList.push({ x: wx + ox * 0.1, y: fy, z: wz + oz * 0.1, sx: 0.95, sy: 0.85, sz: 1, ry });
             }
           }
           // 道に面した壁の、暮らしの小物：エアコンの室外機、雨どい、物干し、玄関わきの鉢植え
@@ -1755,8 +1834,9 @@ export class Town {
     });
     wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
     this.wallTex = wallTex;
-    for (const batch of [tbTown, tbStation]) {
-      const mesh = new THREE.Mesh(batch.build(), skin('wall', { color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: wallTex }));
+    for (const batch of [tbTown, tbStation, tbBlock]) {
+      if (!batch.pos.length) continue;
+      const mesh = new THREE.Mesh(batch.build(), skin(batch === tbBlock ? 'block' : 'wall', { color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: wallTex }));
       mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh);
       if (batch === tbStation) this.stationSimple = mesh;
@@ -2252,9 +2332,9 @@ export class Town {
     if (ONOMICHI) this.group.add(this._treeChunks(townTrees, 'town-tree', TOWN_TREE, 12, 0.66, 0.55));
     else this.group.add(leafy(townTrees, clumpGeo));
     if (ONOMICHI) {
-      // 上の森の木も、近くまで歩いて行けるところは葉の房をつける。向島の木（far）は軽い丸のまま
+      // 上の森の木も、近くまで歩いて行けるところは葉の房をつける。向島の木（far）は、こぶのある軽い樹冠に
       this.group.add(this._treeChunks(forestTrees.filter((b) => !b.far), 'forest-tree', [[0, 0, 0, 0.86, 0]], 5, 0.95, 0.5));
-      this.group.add(leafy(forestTrees.filter((b) => b.far), simpleGeo));
+      this.group.add(leafy(forestTrees.filter((b) => b.far), this._foliageGeo('grove', [[-0.34, -0.12, 0.2, 0.62], [0.36, -0.08, -0.16, 0.6], [0.02, 0.28, 0.06, 0.66], [0.06, -0.16, -0.42, 0.52]].slice(0, quality.s.people < 1 ? 3 : 4), 8, 0.8, 0.5, true)));
     } else this.group.add(leafy(forestTrees, simpleGeo));
     this.group.add(instancedChunks(townTrees.map((b) => {
       const g = terrainY(b.x, b.z), top = b.y - b.sy * 0.35;
@@ -2506,6 +2586,7 @@ export class Town {
           const sp = specials.find((q) => q.side === side && !q.done && frac >= q.f);
           // 昼でもシャッターを下ろしたままの店がある（決まった店は開いている）
           const closed = !sp && r() < 0.38;
+          let shown = -1;   // 店の中の絵の種類（看板の屋号もこれに合わせる）。閉まっている店は -1
           const shY = gy + 3.85, shTop = terrainY(p.x, p.z) + 6.95;
           // 店先の上：さびたトタン張りの壁
           tin.addOriented(fx - nx * 0.04, (shY + shTop) / 2, fz - nz * 0.04, rx, rz, 6.4, shTop - shY, [0, 0, 6.4 / 1.6, (shTop - shY) / 1.6], [0.85 + r() * 0.15, 0.82 + r() * 0.12, 0.78 + r() * 0.1]);
@@ -2516,8 +2597,9 @@ export class Town {
           } else {
             // ガラス戸ごしの店の中（棚と品物）。サッシの縦の桟と、上の欄間
             const kind = Math.floor(r() * SHOP_INTERIOR_KINDS);
+            shown = sp ? SPECIAL_INTERIOR[sp.type] ?? kind : kind;
             const tone = 0.82 + r() * 0.18;
-            glassDay.addOriented(fx - nx * 0.02, gy + 1.35, fz - nz * 0.02, rx, rz, 5.2, 2.3, interior.uv(kind), [tone, tone * 0.97, tone * 0.93]);
+            glassDay.addOriented(fx - nx * 0.02, gy + 1.35, fz - nz * 0.02, rx, rz, 5.2, 2.3, interior.uv(shown), [tone, tone * 0.97, tone * 0.93]);
             for (const t of [-2.6, -1.3, 0, 1.3, 2.6]) cases.push({ x: fx - nx * 0.05 + ca * t, y: gy + 1.35, z: fz - nz * 0.05 + sa * t, sx: 0.07, sy: 2.3, sz: 0.06, ry: -p.angle, color: '#3a3a36' });
             cases.push({ x: fx - nx * 0.05, y: gy + 2.5, z: fz - nz * 0.05, sx: 5.3, sy: 0.08, sz: 0.07, ry: -p.angle, color: '#3a3a36' });
             // 店先に出した品物（八百屋のひな壇、ワゴンや台に並べた品）
@@ -2578,7 +2660,7 @@ export class Town {
                 cases.push({ x: bx - nx * 0.5 + ca * t1, y: gy + 0.45, z: bz - nz * 0.5 + sa * t1, sx: 0.5, sy: 0.9, sz: 0.05, ry: -p.angle + Math.PI / 2, color: r() < 0.5 ? '#2a2a28' : '#f2efe6' });
               }
             }
-            glassNight.addOriented(fx - nx * 0.04, gy + 1.35, fz - nz * 0.04, rx, rz, 5.2, 2.3, interior.uv(kind), [warm, 0.86 * warm, 0.66 * warm]);
+            glassNight.addOriented(fx - nx * 0.04, gy + 1.35, fz - nz * 0.04, rx, rz, 5.2, 2.3, interior.uv(shown), [warm, 0.86 * warm, 0.66 * warm]);
             if (!sp && r() < 0.45) awnings.push({ x: fx - nx * 0.5, y: gy + 2.75, z: fz - nz * 0.5, sx: 5.6, sy: 0.07, sz: 0.95, ry: -p.angle, rx: side * 0.35, color: awningColors[Math.floor(r() * awningColors.length)] });
             // 鉢植え
             if (!sp && r() < 0.3) {
@@ -2592,7 +2674,7 @@ export class Town {
             sp.done = true;
             this._specialShop(sp, p, fx, fz, gy, nx, nz, hw);
           } else {
-            signs.addOriented(fx - nx * 0.06, gy + 3.35, fz - nz * 0.06, rx, rz, 3.3, 0.82, atlas.uv(signIdx++));
+            signs.addOriented(fx - nx * 0.06, gy + 3.35, fz - nz * 0.06, rx, rz, 3.3, 0.82, atlas.of(shown, signIdx++));
           }
           const h = 5.5 + r() * 5;
           fronts.push({ x: fx + nx * 4, y: gy + h / 2 - 1, z: fz + nz * 4, sx: 6.3, sy: h + 2, sz: 8, ry: -p.angle, color: facadeColors[Math.floor(r() * facadeColors.length)] });
@@ -2643,7 +2725,7 @@ export class Town {
             const w = Math.min(2.3, hw * 0.75), hgt = w * 0.25;
             const cx = fx - nx * (0.25 + w / 2), cz = fz - nz * (0.25 + w / 2), cy = gy + 4.35 + r() * 0.8;
             const t = (r() - 0.5) * 3;
-            const uv = retro.plate(plateIdx++);
+            const uv = retro.plate(shown, plateIdx++);
             retroSigns.addOriented(cx + ca * (t + side * 0.03), cy, cz + sa * (t + side * 0.03), -nx, -nz, w, hgt, uv);
             retroSigns.addOriented(cx + ca * (t - side * 0.03), cy, cz + sa * (t - side * 0.03), nx, nz, w, hgt, uv);
             cases.push({ x: cx + ca * t, y: cy, z: cz + sa * t, sx: 0.05, sy: hgt + 0.04, sz: w + 0.04, ry: -p.angle, color: '#5a554c' });
@@ -2653,7 +2735,7 @@ export class Town {
             const hgt = 2.2 + r() * 0.6, w = 0.42;
             const cx = fx - nx * 0.48, cz = fz - nz * 0.48, cy = gy + 3.15 + hgt / 2;
             const t = (r() - 0.5) * 3.6;
-            const uv = retro.vertical(vertIdx++);
+            const uv = retro.vertical(shown, vertIdx++);
             retroSigns.addOriented(cx + ca * (t + side * 0.11), cy, cz + sa * (t + side * 0.11), -nx, -nz, w, hgt, uv);
             retroSigns.addOriented(cx + ca * (t - side * 0.11), cy, cz + sa * (t - side * 0.11), nx, nz, w, hgt, uv);
             cases.push({ x: cx + ca * t, y: cy, z: cz + sa * t, sx: 0.2, sy: hgt + 0.08, sz: w + 0.06, ry: -p.angle, color: '#8a8478' });
@@ -2662,7 +2744,7 @@ export class Town {
             const t = (r() - 0.5) * 4;
             const bx = fx - nx * 0.7 + ca * t, bz = fz - nz * 0.7 + sa * t;
             pipes.push({ x: bx, y: gy + 1.45, z: bz, sx: 0.5, sy: 2.9, sz: 0.5, color: '#d8d8d8' });
-            const uv = retro.vertical(vertIdx++);
+            const uv = retro.vertical(shown, vertIdx++);
             retroSigns.addOriented(bx - nx * 0.28 + ca * side * 0.02, gy + 1.75, bz - nz * 0.28 + sa * side * 0.02, -nx, -nz, 0.5, 2.0, uv, [1, 0.92, 0.92]);
             retroSigns.addOriented(bx - nx * 0.28 - ca * side * 0.02, gy + 1.75, bz - nz * 0.28 - sa * side * 0.02, nx, nz, 0.5, 2.0, uv, [1, 0.92, 0.92]);
           }
@@ -5720,6 +5802,12 @@ export class Town {
         cabins.push({ x: bx + tx * 0.4, y: by + 0.75, z: bz + tz * 0.4, sx: 1.0, sy: 0.75, sz: 0.95, ry, color: '#f4f2ec' });
         cabins.push({ x: bx + tx * 0.4, y: by + 0.88, z: bz + tz * 0.4, sx: 1.02, sy: 0.26, sz: 0.97, ry, color: '#3a4652' });
         cabins.push({ x: bx + tx * 0.4, y: by + 1.15, z: bz + tz * 0.4, sx: 1.15, sy: 0.06, sz: 1.08, ry, color: '#e8e4dc' });
+        const at = (u, v, y, sx, sy, sz, color) => cabins.push({ x: bx + tx * (0.4 + u) - tz * v, y: by + y, z: bz + tz * (0.4 + u) + tx * v, sx, sy, sz, ry, color });
+        for (const u of [-0.49, 0, 0.49]) for (const v of [-0.465, 0.465]) at(u, v, 0.88, 0.07, 0.27, 0.07, '#f4f2ec');   // 窓の柱
+        for (const u of [-0.49, 0.49]) at(u, 0, 0.88, 0.065, 0.27, 0.05, '#f4f2ec');
+        at(-0.1, 0, 1.55, 0.04, 0.8, 0.04, '#c8ccd0'); at(-0.1, 0, 1.75, 0.04, 0.04, 0.6, '#c8ccd0'); at(0.2, 0.3, 1.24, 0.14, 0.12, 0.14, '#e8a030');   // マストと灯
+        at(-0.9, 0, 0.5, 0.7, 0.2, 0.8, '#5a8a9a');   // いけすのふた
+        for (const v of [-0.55, 0.55]) at(-1.1, v, 0.62, 1.5, 0.04, 0.04, '#d8dadc');   // 手すり
       } else for (let k = 0; k < 2; k++) cabins.push({ x: bx + tx * (k - 0.3) * 1.1, y: by + 0.48, z: bz + tz * (k - 0.3) * 1.1, sx: 0.25, sy: 0.12, sz: 1.3, ry, color: '#a0825e' });   // 腰掛けの板
       if (r() < 0.3) cabins.push({ x: bx - tx * len * 0.2, y: by + 0.5, z: bz - tz * len * 0.2, sx: 0.6, sy: 0.16, sz: 0.9, ry: ry + 0.2, color: '#3a6aa8' });   // 青いシートをかけた荷
       return { bow: new THREE.Vector3(bx + tx * len * 0.47, by + 0.45, bz + tz * len * 0.47), stern: new THREE.Vector3(bx - tx * len * 0.45, by + 0.45, bz - tz * len * 0.45) };
@@ -5735,6 +5823,16 @@ export class Town {
         const x = i * 2, z = j * 2, cx = x + 1, cz = z + 1;
         if (demAt(cx, cz) < SEA_Y + 0.8 || groundY(cx, cz) - SEA_Y > 5 || distToCoast(cx, cz) > 22 || this.inStationArea?.(cx, cz) || inPrecinct(cx, cz, 2) || nearAnyRoad(cx, cz, -1.3) || inBuilding(cx, cz)) continue;
         const P = (px, pz) => [px, groundY(px, pz) + 0.02, pz], q = [P(x, z), P(x, z + 2), P(x + 2, z + 2), P(x + 2, z)];
+        // 水ぎわのマスは 0.5m に分けて、海へ下がっていく分を敷かない（渡船のりばの突堤は岸壁の線の外にあるので、高さだけで決める）
+        const pier = FERRY_ROUTES.some((f) => Math.hypot(f.a.x - cx, f.a.z - cz) < 34), wet = (a, b) => (!pier && this.seaward(a, b)) || demAt(a, b) < SEA_Y + 0.8;
+        if ([[x, z], [x, z + 2], [x + 2, z + 2], [x + 2, z]].some(([a, b]) => wet(a, b))) {
+          for (let u = x; u < x + 2; u += 0.5) for (let v = z; v < z + 2; v += 0.5) {
+            if (wet(u + 0.25, v + 0.25)) continue;
+            const t = [P(u, v), P(u, v + 0.5), P(u + 0.5, v + 0.5), P(u + 0.5, v)];
+            lot.quad(...t, lotC, groundUV(t));
+          }
+          continue;
+        }
         lot.quad(...q, lotC, groundUV(q));
       }
     }

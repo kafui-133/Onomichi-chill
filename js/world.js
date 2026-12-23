@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { litMaterial, surf } from './lookMaterials.js';
 import { windowMaterial, boxWallMaterial } from './townKit.js';
 import { seededRandom, glowTexture, canvasTexture } from './util.js';
-import { SEA_Y, BOUNDS, straitAt, demAt } from './townMap.js';
+import { SEA_Y, BOUNDS, straitAt, demAt, terrainY } from './townMap.js';
 
 export const SEA_LEVEL = SEA_Y;
 
@@ -54,6 +54,7 @@ export class World {
     const c = new THREE.Color();
     const windows = [];
     const glass = [], frames = [];   // 昼も見える窓（暗いガラスに白い枠）
+    const doors = [], bits = [];     // 玄関の戸と、その上の小庇・雨どい
     list.forEach((h, i) => {
       q.setFromEuler(new THREE.Euler(0, h.rot, 0));
       m.compose(new THREE.Vector3(h.x, h.y, h.z), q, new THREE.Vector3(h.w, h.h, h.d));
@@ -76,6 +77,35 @@ export class World {
           frames.push([wx - Math.sin(ry) * 0.01, wy, wz - Math.cos(ry) * 0.01, ry]);
           glass.push([wx, wy, wz, ry]);
         }
+      }
+      // 両わきの壁：窓と、片側に玄関（小庇つき）、角に雨どい。家の並びを決める乱数は使わず、位置から決める
+      {
+        const hash = (k) => { const t = Math.sin(h.x * 12.99 + h.z * 78.23 + k * 37.7) * 43758.5; return t - Math.floor(t); };
+        const cr = Math.cos(h.rot), sr = Math.sin(h.rot), top = h.y + h.h;
+        const at = (lx, lz) => [h.x + lx * cr + lz * sr, h.z - lx * sr + lz * cr];
+        const floors = Math.max(1, Math.round((h.h - 3) / 3.2)), n = h.d > 5.6 ? 2 : 1, doorSide = hash(1) < 0.5 ? 1 : -1;
+        for (const side of [1, -1]) {
+          const ry = h.rot + side * Math.PI / 2, off = side * (h.w / 2 + 0.04);
+          const [ox, oz] = at(side * (h.w / 2 + 0.8), 0), low = terrainY(ox, oz);
+          const door = side === doorSide && low < h.y + 3.7 && low > h.y + 1.6;
+          for (let f = 0; f < floors; f++) for (let k = 0; k < n; k++) {
+            const lz = ((k + 0.5) / n - 0.5) * h.d * 0.8, [wx, wz] = at(off, lz), wy = h.y + 4.4 + f * 3.1;
+            if (wy > top - 0.6 || low > wy - 0.6) continue;
+            if (door && f === 0 && k === 0) {
+              const gy = Math.max(low, h.y + 2.4), c2 = ['#5a3e2c', '#3e2e24', '#6a6a66', '#7a5a3a'][Math.floor(hash(2) * 4)];
+              doors.push({ x: wx, y: gy + 0.98, z: wz, ry, sx: 1.5, sy: 2.0, sz: 1, color: '#cfc9bc' }, { x: wx + side * 0.012 * cr, y: gy + 0.98, z: wz - side * 0.012 * sr, ry, sx: 1.32, sy: 1.9, sz: 1, color: c2 });
+              doors.push({ x: wx + side * 0.024 * cr, y: gy + 1.25, z: wz - side * 0.024 * sr, ry, sx: 1.1, sy: 0.9, sz: 1, color: '#8fa0a4' });
+              for (const u of [-0.37, 0, 0.37]) { const [mx, mz] = at(side * (h.w / 2 + 0.07), lz + u); doors.push({ x: mx, y: gy + 0.98, z: mz, ry, sx: 0.05, sy: 1.9, sz: 1, color: '#cfc9bc' }); }
+              const [ex, ez] = at(side * (h.w / 2 + 0.38), lz);
+              bits.push({ x: ex, y: gy + 2.3, z: ez, ry, sx: 2.0, sy: 0.07, sz: 0.8, color: h.roof });
+              continue;
+            }
+            if (hash(5 + f * 3 + k + side) < 0.22) continue;
+            frames.push([wx - side * 0.01 * cr, wy, wz + side * 0.01 * sr, ry]);
+            glass.push([wx, wy, wz, ry]);
+          }
+        }
+        if (hash(9) < 0.6) { const [px, pz] = at((h.w / 2 + 0.05) * doorSide, h.d / 2 - 0.12); bits.push({ x: px, y: h.y + 1.8 + (h.h - 2) / 2, z: pz, ry: h.rot, sx: 0.08, sy: h.h - 2, sz: 0.08, color: '#8d9298' }); }
       }
       // 夜に灯る窓（点くかどうかは、日と時間で決める）
       if (this.r() < 0.9) {
@@ -104,6 +134,15 @@ export class World {
       };
       put(frames, this.mat(0xe6e2d8), 1.12, 1.0);
       put(glass, windowMaterial(), 1.02, 0.9);
+      const e = new THREE.Euler();
+      for (const [arr, geo] of [[doors, plane], [bits, new THREE.BoxGeometry(1, 1, 1)]]) {
+        if (!arr.length) continue;
+        const mesh = new THREE.InstancedMesh(geo, this._bitMat ||= this.mat(0xffffff), arr.length);
+        arr.forEach((b, k) => { q.setFromEuler(e.set(0, b.ry, 0)); m.compose(new THREE.Vector3(b.x, b.y, b.z), q, new THREE.Vector3(b.sx, b.sy, b.sz)); mesh.setMatrixAt(k, m); mesh.setColorAt(k, c.set(b.color)); });
+        this.group.add(mesh);
+        // 小庇や雨どいは、遠くでは見えないほど小さいので、近くのときだけ描く
+        if (arr === bits) { mesh.computeBoundingSphere(); const { center, radius } = mesh.boundingSphere; (this.smallLOD ||= []).push({ near: [mesh], x: center.x, z: center.z, r: radius, d: 150 }); }
+      }
     }
     return windows;
   }
