@@ -41,6 +41,29 @@ export const look = {
 export const ONOMICHI = look.name === 'onomichi';
 
 /**
+ * 不透明な物を、手前から順に描く。隠れて見えない所の色を計算せずにすむ（見た目は変わらない）。
+ * 町の部品はまとめてあって原点がみな同じなので、three.js の並べかた（原点の奥行き）ではなく、範囲の中心と半径で比べる
+ */
+export function sortNearFirst(renderer) {
+  const c = new THREE.Vector3(), eye = new THREE.Vector3(), key = new WeakMap();
+  let stamp = -1;
+  const near = (o) => {
+    let k = key.get(o);
+    if (!k) key.set(o, k = { f: -1, d: 0 });
+    if (k.f === stamp) return k.d;
+    k.f = stamp;
+    let s = o.isInstancedMesh ? o.boundingSphere : o.geometry.boundingSphere;
+    if (!s) { if (o.isInstancedMesh) o.computeBoundingSphere(); else o.geometry.computeBoundingSphere(); s = o.isInstancedMesh ? o.boundingSphere : o.geometry.boundingSphere; }
+    // すぐそばの大きな物どうしは、中心の近さでも比べる
+    const d = c.copy(s.center).applyMatrix4(o.matrixWorld).distanceTo(eye), r = s.radius * o.matrixWorld.getMaxScaleOnAxis();
+    return (k.d = Math.max(0, d - r) + d * 0.2);
+  };
+  renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || near(a.object) - near(b.object) || a.id - b.id);
+  /** 1コマごとに、目の位置を知らせる */
+  sortNearFirst.from = (camera) => { stamp++; eye.setFromMatrixPosition(camera.matrixWorld); };
+}
+
+/**
  * トゥーン調の陰影：光の当たりぐあい（法線と光の向きの内積）を、なだらかな2段に丸める。
  * three.js の Lambert（町のほとんど）と Standard（猫など）の直接光の計算だけを差しかえる。
  */
@@ -196,8 +219,10 @@ export class Look {
     this.camera = camera;
     if (ONOMICHI) {
       // 露出とsRGBへの変換もここで行うので、画質「低」でも必ず通す
-      this.finish = new Finish(renderer);
-      Object.assign(this.finish, { ao: false, bloom: false, rays: false, msaa: q.post === false ? 0 : q.msaa });
+      // 陰影（AO）・にじみ・光の筋：「高」はくっきり、「中」（スマホ）は細かさを半分に、「低」はなし
+      const on = q.post !== false, full = q.ao >= 1;
+      this.finish = new Finish(renderer, full ? {} : { taps: 8, steps: 18, aoDiv: 2 });
+      Object.assign(this.finish, { ao: on, bloom: on, rays: on, msaa: on ? q.msaa : 0 });
       this.setSize();
       return;
     }
@@ -232,7 +257,7 @@ export class Look {
 
   /** night: 0〜1（夜ほど陰を青く、灯りのにじみを強く） */
   render(night = 0, light = null, elapsed = 0) {
-    if (this.finish) { this.finish.render(this.scene, this.camera, light, elapsed); return; }
+    if (this.finish) { sortNearFirst.from(this.camera); this.finish.render(this.scene, this.camera, light, elapsed); return; }
     if (!this.enabled) { this.renderer.render(this.scene, this.camera); return; }
     this.ink.material.uniforms.uNight.value = night;
     if (this.bloom) {

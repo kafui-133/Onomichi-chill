@@ -20,7 +20,7 @@ import { quality } from './quality.js';
 import { EVENTS, eventsOn, eventGlow, forcedEvent, setForcedEvent, whenLabel, dateOf } from './events.js';
 import { Festivals } from './festivals.js';
 import { Candles } from './candles.js';
-import { look, Look, applyToonShading, ONOMICHI } from './look.js';
+import { look, Look, applyToonShading, ONOMICHI, sortNearFirst } from './look.js';
 import { dimEnvironment } from './lookMaterials.js';
 import { People } from './people.js';
 import { Koji } from './koji.js';
@@ -42,6 +42,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.s.pixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping; // 空のグラデーションを狙いどおりの色で出す
+if (ONOMICHI) sortNearFirst(renderer);
 renderer.shadowMap.enabled = quality.s.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 $('stage').appendChild(renderer.domElement);
@@ -775,6 +776,7 @@ function frame(fixedDt) {
   walker.update(dt);
   updateRide(dt);
   if (mode === 'walk' || ride) town.cullDetails(camera.position);
+  else if (ONOMICHI) town.swapLOD(camera.position);
   hideFaded();
   govern(dt);
   controls.update(dt, t);

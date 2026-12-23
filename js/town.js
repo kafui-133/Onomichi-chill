@@ -323,6 +323,8 @@ function pavingTexture(kind) {
 }
 // 石垣の UV は、横 1.5m・縦 1m で1。質感の1枚（2.6m）に合わせる
 const STONE_WALL = { by: 'uv', tile: [1.5 / 2.6, 1 / 2.6], tone: 0.35, bump: 1.3 };
+// 町の木の樹冠：[x, y, z, 半径, 細かさ] の丸を寄せた形
+const TOWN_TREE = [[0, -0.05, 0, 0.82, 1], [0.5, 0.1, 0.25, 0.58, 0], [-0.42, 0.05, 0.38, 0.6, 0], [-0.1, 0.05, -0.52, 0.58, 0], [0.08, 0.5, 0.02, 0.6, 0]];
 // 模型（assets/models）の材質の名前 → 質感
 const MODEL_SKINS = [
   [/^(tile|tile_dark|roof|ridge)/, 'kawara'], [/^(plaster|wall|body)/, 'plaster'], [/^(cedar)/, 'yakisugi'],
@@ -414,6 +416,7 @@ export class Town {
     this._jodoji();
     this._train();
     this._mergeStatic();
+    if (ONOMICHI) this._tileLarge();
   }
 
   /**
@@ -514,13 +517,55 @@ export class Town {
     root.traverse((o) => { if (o.userData.detail) this.detailMeshes.push(o); });
   }
 
-  /** 遠くの小物を隠す（カメラの位置から。数フレームに1回で十分） */
-  cullDetails(cam) {
-    // 坂の家の屋根：近くのまとまりは細かい屋根、遠くは軽い三角柱
-    for (const L of [...(this.houseLOD || []), ...(this.stairLOD || [])]) {
+  /**
+   * 町じゅうに広がる大きな形（地面・道など）を、240m の区画ごとの三角形の組に分ける。見えない方向の区画を描かずにすむ。
+   * 頂点はもとの形のものを分けあうので、形も見た目も変わらない
+   */
+  _tileLarge(tile = 240, least = 6000) {
+    const kept = new Set(Object.values(this)), big = [], v = new THREE.Vector3();
+    this.group.traverse((o) => {
+      if (!o.isMesh || o.isInstancedMesh || kept.has(o) || o.userData.noMerge || o.userData.detail || Array.isArray(o.material) || o.children.length) return;
+      const g = o.geometry, n = (g.index || g.attributes.position).count / 3;
+      if (n < least) return;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      if (g.boundingSphere.radius > tile) big.push(o);
+    });
+    for (const o of big) {
+      const g = o.geometry, p = g.attributes.position, ix = g.index, n = ix ? ix.count : p.count, bins = new Map();
+      o.updateMatrixWorld(true);
+      for (let i = 0; i < n; i += 3) {
+        const a = ix ? ix.getX(i) : i;
+        v.fromBufferAttribute(p, a).applyMatrix4(o.matrixWorld);
+        const k = Math.floor(v.x / tile) + ',' + Math.floor(v.z / tile);
+        if (!bins.has(k)) bins.set(k, []);
+        bins.get(k).push(a, ix ? ix.getX(i + 1) : i + 1, ix ? ix.getX(i + 2) : i + 2);
+      }
+      for (const list of bins.values()) {
+        const part = new THREE.BufferGeometry(), box = new THREE.Box3();
+        for (const name of Object.keys(g.attributes)) part.setAttribute(name, g.attributes[name]);
+        part.setIndex(p.count > 65535 ? new THREE.Uint32BufferAttribute(list, 1) : new THREE.Uint16BufferAttribute(list, 1));
+        for (const i of list) box.expandByPoint(v.fromBufferAttribute(p, i));
+        part.boundingBox = box;
+        part.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+        const m = o.clone();
+        m.geometry = part;
+        o.parent.add(m);
+      }
+      o.parent.remove(o);
+    }
+  }
+
+  /** 坂の家の屋根・石段・木：近くのまとまりは細かい形、遠くは軽い形 */
+  swapLOD(cam) {
+    for (const list of [this.houseLOD, this.stairLOD, this.treeLOD]) for (const L of list || []) {
       const near = Math.hypot(cam.x - L.x, cam.z - L.z) - L.r < (L.d || 110);
       if (L.near[0].visible !== near) { for (const m of L.near) m.visible = near; L.far.visible = !near; }
     }
+  }
+
+  /** 遠くの小物を隠す（カメラの位置から。数フレームに1回で十分） */
+  cullDetails(cam) {
+    this.swapLOD(cam);
     if (!this.detailMeshes) return;
     for (const m of this.detailMeshes) {
       const d = m.userData.detail;
@@ -628,8 +673,9 @@ export class Town {
    * 葉の房を重ねた樹冠（尾道さんぽの絵）。丸は小さく暗い芯にして奥をふさぎ、そのまわりを葉の房の板でおおう。
    * 全体の大きさは、もとの丸の形（_fluffGeo）と同じ
    */
-  _foliageGeo(key, lobes, cards, size, lo) {
-    if (this._leafGeos.has(key)) return this._leafGeos.get(key);
+  _foliageGeo(key, lobes, cards, size, lo, far = false) {
+    const id = far ? key + '/far' : key;
+    if (this._leafGeos.has(id)) return this._leafGeos.get(id);
     const rr = seededRandom('foliage-' + key), flat = key.startsWith('pine');
     const pos = [], nor = [], uv = [], col = [];
     let yMin = Infinity, yMax = -Infinity;
@@ -638,18 +684,18 @@ export class Town {
     const v3 = new THREE.Vector3();
     const up = (x, y, z) => { v3.set(x, y - (yMin * 0.75 + yMax * 0.25), z).normalize(); v3.y += 0.25; v3.normalize(); nor.push(v3.x, v3.y, v3.z); };
     for (const [lx, ly, lz, rad] of lobes) {
-      const g = new THREE.IcosahedronGeometry(rad * 0.74, lobes.length > 1 ? 0 : 1), gp = g.attributes.position, gu = g.attributes.uv;
+      const g = new THREE.IcosahedronGeometry(rad * (far ? 0.86 : 0.74), lobes.length > 1 || far ? 0 : 1), gp = g.attributes.position, gu = g.attributes.uv;
       for (let i = 0; i < gp.count; i++) {
         const x = gp.getX(i) + lx, y = gp.getY(i) + ly, z = gp.getZ(i) + lz;
         pos.push(x, y, z); up(x, y, z);
         uv.push(0.01 + gu.getX(i) * 0.48, 0.01 + gu.getY(i) * 0.98);
-        tint((lo + (1 - lo) * (y - yMin) / (yMax - yMin)) * 0.42);
+        tint((lo + (1 - lo) * (y - yMin) / (yMax - yMin)) * (far ? 0.74 : 0.42));
       }
       g.dispose();
     }
     // 足もとの茂みは近くで見るので、画質を下げても葉をあまり減らさない
     const low = quality.s.people, small = /^(shrub|bush|ball)/.test(key);
-    const n = Math.round(cards * (flat ? 1.5 : small ? 7 : 5) * (low < 0.5 ? (small ? 0.6 : 0.4) : low < 1 ? (small ? 0.8 : 0.6) : 1)), s0 = size * (flat ? 0.95 : 0.76);
+    const n = Math.round(cards * (flat ? 1.5 : small ? 7 : 5) * (low < 0.5 ? (small ? 0.6 : 0.4) : low < 1 ? (small ? 0.8 : 0.6) : 1) * (far ? 0.25 : 1)), s0 = size * (flat ? 0.95 : 0.76) * (far ? 1.35 : 1);
     const e = new THREE.Euler(), q = new THREE.Quaternion(), c = new THREE.Vector3(), p = new THREE.Vector3();
     for (let k = 0; k < n; k++) {
       const [lx, ly, lz, rad] = lobes[k % lobes.length];
@@ -672,8 +718,27 @@ export class Town {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    this._leafGeos.set(key, geo);
+    this._leafGeos.set(id, geo);
     return geo;
+  }
+
+  /** たくさんの木を、140m ごとに分けて、近くは葉の房の多い樹冠、遠くは房の少ない樹冠で並べる（位置と大きさは同じ） */
+  _treeChunks(list, key, lobes, cards, size, lo) {
+    const near = this._foliageGeo(key, lobes, cards, size, lo), far = this._foliageGeo(key, lobes, cards, size, lo, true);
+    const g = instancedChunks(list, this.leafMat, { geo: near }, 140);
+    for (const m of [...g.children]) {
+      m.customDepthMaterial = this.leafDepth;
+      m.computeBoundingSphere();
+      const f = new THREE.InstancedMesh(far, this.leafMat, m.count), { center, radius } = m.boundingSphere;
+      f.instanceMatrix = m.instanceMatrix;
+      f.instanceColor = m.instanceColor;
+      f.receiveShadow = true;
+      f.visible = false;   // 影の届く範囲の外なので、影は落とさない
+      f.userData.twin = true;
+      g.add(f);
+      (this.treeLOD ||= []).push({ near: [m], far: f, x: center.x, z: center.z, r: radius, d: quality.s.people < 1 ? 45 : 80 });
+    }
+    return g;
   }
 
   /** 葉のかたまりを並べる（instancedChunks と同じ使い方）。kind: 'crown'（木の樹冠）| 'bush'（植え込み）| 'ball'（小さな丸い株） */
@@ -2177,17 +2242,18 @@ export class Town {
     }
     // 町なかと坂の木（海から50mまで）は、ふんわりした樹冠（丸をいくつか寄せて、輪郭から葉の房が飛び出す）と幹。
     // 上の森と向島の木（far）は遠くからしか見ないので、軽い丸のまま（陰影だけ、なめらかに）
-    const clumpGeo = this._fluffGeo('town-tree', [[0, -0.05, 0, 0.82, 1], [0.5, 0.1, 0.25, 0.58, 0], [-0.42, 0.05, 0.38, 0.6, 0], [-0.1, 0.05, -0.52, 0.58, 0], [0.08, 0.5, 0.02, 0.6, 0]], 12, 0.66, 0.55);
+    const clumpGeo = this._fluffGeo('town-tree', TOWN_TREE, 12, 0.66, 0.55);
     const simpleGeo = this._fluffGeo('far-tree', [[0, 0, 0, 1, 0]], 0, 0, 0.62);
     const leafy = (list, geo, opts = {}) => { const g = instancedChunks(list, this.leafMat, { ...opts, geo }); g.traverse((o) => { if (o.isInstancedMesh) o.customDepthMaterial = this.leafDepth; }); return g; };
     const mat = lam(0xffffff);
     const townTrees = broad.filter((b) => !b.far && b.y - SEA_Y < 50), forestTrees = broad.filter((b) => b.far || b.y - SEA_Y >= 50);
     // 町の木は、幹が見えるくらい樹冠を持ち上げる（窓からの眺めをふさがない範囲で）
     for (const b of townTrees) b.y += Math.max(0, Math.min(b.sx * 0.22, viewCap(b.x, b.z) - (b.y + b.sy) - 0.3));
-    this.group.add(leafy(townTrees, clumpGeo));
+    if (ONOMICHI) this.group.add(this._treeChunks(townTrees, 'town-tree', TOWN_TREE, 12, 0.66, 0.55));
+    else this.group.add(leafy(townTrees, clumpGeo));
     if (ONOMICHI) {
       // 上の森の木も、近くまで歩いて行けるところは葉の房をつける。向島の木（far）は軽い丸のまま
-      this.group.add(leafy(forestTrees.filter((b) => !b.far), this._fluffGeo('forest-tree', [[0, 0, 0, 0.86, 0]], 5, 0.95, 0.5)));
+      this.group.add(this._treeChunks(forestTrees.filter((b) => !b.far), 'forest-tree', [[0, 0, 0, 0.86, 0]], 5, 0.95, 0.5));
       this.group.add(leafy(forestTrees.filter((b) => b.far), simpleGeo));
     } else this.group.add(leafy(forestTrees, simpleGeo));
     this.group.add(instancedChunks(townTrees.map((b) => {

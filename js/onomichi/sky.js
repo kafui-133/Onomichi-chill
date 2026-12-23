@@ -50,7 +50,8 @@ gl_FragColor=vec4(c,1.);}` }));
 
 // 描画の仕上げ：陰影(AO)・にじみ・光芒・トーン
 export class Finish {
-  constructor(r) {
+  constructor(r, { taps = 14, steps = 34, aoDiv = 1.5 } = {}) {
+    this.aoDiv = aoDiv;
     this.r = r; this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.q.frustumCulled = false; this.sc = new THREE.Scene(); this.sc.add(this.q); this.ao = true; this.bloom = true; this.rays = true; this.msaa = 4; this.black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); this.black.needsUpdate = true;
     const V = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', mk = (f, un) => new THREE.ShaderMaterial({ vertexShader: V, fragmentShader: f, uniforms: un, depthTest: false, depthWrite: false, toneMapped: false });
     const t = () => ({ value: null }), n = x => ({ value: x }), v2 = () => ({ value: new THREE.Vector2() });
@@ -61,12 +62,12 @@ void main(){vec3 p=P(u);if(-p.z>130.){gl_FragColor=vec4(1.);return;}
 vec3 a=P(u+vec2(px.x,0.))-p,b=p-P(u-vec2(px.x,0.)),c=P(u+vec2(0.,px.y))-p,e=p-P(u-vec2(0.,px.y));
 vec3 n=normalize(cross(abs(a.z)<abs(b.z)?a:b,abs(c.z)<abs(e.z)?c:e));
 float an=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2832,o=0.;
-for(int i=0;i<14;i++){float f=(float(i)+.5)/14.;float R=mix(.12,1.5,f*f);float g=an+float(i)*2.39996;vec2 of=vec2(cos(g),sin(g))*R/(-p.z)/pr*.5;of=clamp(of,-.12,.12);vec3 s=P(u+of)-p;float l=length(s)+1e-4;o+=max(0.,dot(n,s/l)-.08-.002*(-p.z))*smoothstep(R*2.4,R*.4,l);}
-float k=clamp(1.-o/14.*2.7,0.,1.);gl_FragColor=vec4(vec3(mix(k,1.,smoothstep(60.,130.,-p.z))),1.);}`, { tD: t(), px: v2(), pr: v2(), nr: n(.1), fr: n(3000) });
+for(int i=0;i<${taps};i++){float f=(float(i)+.5)/${taps}.;float R=mix(.12,1.5,f*f);float g=an+float(i)*2.39996;vec2 of=vec2(cos(g),sin(g))*R/(-p.z)/pr*.5;of=clamp(of,-.12,.12);vec3 s=P(u+of)-p;float l=length(s)+1e-4;o+=max(0.,dot(n,s/l)-.08-.002*(-p.z))*smoothstep(R*2.4,R*.4,l);}
+float k=clamp(1.-o/${taps}.*2.7,0.,1.);gl_FragColor=vec4(vec3(mix(k,1.,smoothstep(60.,130.,-p.z))),1.);}`, { tD: t(), px: v2(), pr: v2(), nr: n(.1), fr: n(3000) });
     this.mBlur = mk('varying vec2 u;uniform sampler2D t;uniform vec2 px;void main(){float s=0.;for(int i=0;i<4;i++)for(int j=0;j<4;j++)s+=texture2D(t,u+(vec2(i,j)-1.5)*px).x;gl_FragColor=vec4(vec3(s/16.),1.);}', { t: t(), px: v2() });
     this.mDown = mk('varying vec2 u;uniform sampler2D t;uniform vec2 px;uniform float th;void main(){vec3 c=texture2D(t,u).rgb*.25;c+=(texture2D(t,u+px*vec2(1,1)).rgb+texture2D(t,u+px*vec2(-1,1)).rgb+texture2D(t,u+px*vec2(1,-1)).rgb+texture2D(t,u+px*vec2(-1,-1)).rgb)*.125+(texture2D(t,u+px*vec2(2,0)).rgb+texture2D(t,u-px*vec2(2,0)).rgb+texture2D(t,u+px*vec2(0,2)).rgb+texture2D(t,u-px*vec2(0,2)).rgb)*.0625;if(th>0.){c=min(c,vec3(14.));float l=max(c.r,max(c.g,c.b));c*=max(l-th,0.)/max(l,1e-3);}gl_FragColor=vec4(c,1.);}', { t: t(), px: v2(), th: n(0) });
     this.mUp = mk('varying vec2 u;uniform sampler2D t,b;uniform vec2 px;void main(){vec3 c=vec3(0.);for(int i=-1;i<2;i++)for(int j=-1;j<2;j++)c+=texture2D(t,u+vec2(i,j)*px).rgb*(2.-abs(float(i)))*(2.-abs(float(j)));gl_FragColor=vec4(c/16.*.9+texture2D(b,u).rgb,1.);}', { t: t(), b: t(), px: v2() });
-    this.mRay = mk('varying vec2 u;uniform sampler2D tC,tD;uniform vec2 s;uniform float k;void main(){vec3 c=vec3(0.);if(k>.001){vec2 d=(s-u)/34.,p=u+d*fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.067,.0058))));float w=1.;for(int i=0;i<34;i++){vec2 q=clamp(p,0.,1.);c+=min(texture2D(tC,q).rgb,vec3(4.))*step(.99999,texture2D(tD,q).x)*w;w*=.955;p+=d;}c*=k/34.*smoothstep(1.1,.0,distance(s,u));}gl_FragColor=vec4(c,1.);}', { tC: t(), tD: t(), s: v2(), k: n(0) });
+    this.mRay = mk(`varying vec2 u;uniform sampler2D tC,tD;uniform vec2 s;uniform float k;void main(){vec3 c=vec3(0.);if(k>.001){vec2 d=(s-u)/${steps}.,p=u+d*fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.067,.0058))));float w=1.;for(int i=0;i<${steps};i++){vec2 q=clamp(p,0.,1.);c+=min(texture2D(tC,q).rgb,vec3(4.))*step(.99999,texture2D(tD,q).x)*w;w*=${(0.955 ** (34 / steps)).toFixed(4)};p+=d;}c*=k/${steps}.*smoothstep(1.1,.0,distance(s,u));}gl_FragColor=vec4(c,1.);}`, { tC: t(), tD: t(), s: v2(), k: n(0) });
     this.mOut = mk(`varying vec2 u;uniform sampler2D tC,tA,tB,tR;uniform float ex,T,ao,nt;uniform vec2 res;
 vec3 fit(vec3 v){vec3 a=v*(v+.0245786)-.000090537,b=v*(.983729*v+.4329510)+.238081;return a/b;}
 void main(){vec3 c=texture2D(tC,u).rgb;float a=mix(1.,texture2D(tA,u).x,ao);c=min(c,vec3(48.));float l0=dot(c,vec3(.3,.6,.1));c*=mix(a,1.,smoothstep(1.,3.,l0)*.7);c+=texture2D(tB,u).rgb*mix(.10,.20,nt)+texture2D(tR,u).rgb;
@@ -77,7 +78,7 @@ float g=fract(sin(dot(gl_FragCoord.xy+fract(T)*91.7,vec2(12.9898,78.233)))*43758
   }
   size(w, h) {
     if (this.rt) { this.rt.depthTexture?.dispose(); [this.rt, this.a0, this.a1, this.ray, ...this.mip].forEach(x => x.dispose()); } this.w = w; this.h = h; const o = { type: THREE.HalfFloatType, depthBuffer: false }, s = d => [Math.max(2, w / d | 0), Math.max(2, h / d | 0)];
-    this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.msaa }); if (this.ao || this.rays) this.rt.depthTexture = new THREE.DepthTexture(w, h, THREE.FloatType); this.a0 = new THREE.WebGLRenderTarget(...s(1.5), { depthBuffer: false }); this.a1 = this.a0.clone(); this.ray = new THREE.WebGLRenderTarget(...s(4), o); this.mip = [2, 4, 8, 16, 32].map(d => new THREE.WebGLRenderTarget(...s(d), o)).concat([2, 4, 8, 16].map(d => new THREE.WebGLRenderTarget(...s(d), o)));
+    this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.msaa }); if (this.ao || this.rays) this.rt.depthTexture = new THREE.DepthTexture(w, h, THREE.FloatType); this.a0 = new THREE.WebGLRenderTarget(...s(this.aoDiv), { depthBuffer: false }); this.a1 = this.a0.clone(); this.ray = new THREE.WebGLRenderTarget(...s(4), o); this.mip = [2, 4, 8, 16, 32].map(d => new THREE.WebGLRenderTarget(...s(d), o)).concat([2, 4, 8, 16].map(d => new THREE.WebGLRenderTarget(...s(d), o)));
   }
   pass(m, rt) { this.q.material = m; this.r.setRenderTarget(rt); this.r.render(this.sc, this.cam); }
   render(scene, cam, L, T) {

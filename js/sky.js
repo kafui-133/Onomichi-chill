@@ -233,6 +233,7 @@ export class Sky {
       // 空・雲・星・月を、1つのシェーダーでまとめて描く
       this.mesh.visible = this.stars.visible = this.moon.visible = this.moonDisc.visible = false;
       this.dome = skyMesh(1);
+      this.dome.renderOrder = 10;   // 空は最後に、何も描かれていない所だけ塗る
       scene.add(this.dome);
     }
   }
@@ -393,6 +394,7 @@ export class Sea {
     geo.rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.position.set(0, seaLevel, -3000);
+    if (WATER_N) this.mesh.renderOrder = 9;   // 海も、町や山に隠れない所だけ塗る
     scene.add(this.mesh);
   }
 

@@ -15,10 +15,24 @@ export function litMaterial({ plain = false, ...opts } = {}) {
   return new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, ...opts });
 }
 
-/** 部屋の中：空の光は窓からしか入らないので、環境マップの光を弱める */
-export function dimEnvironment(root, k = 0.25) {
+/** 部屋の中：空の光は窓からしか入らないので弱め、畳や木に照り返した、暖かい色の光にする */
+export function dimEnvironment(root, k = 0.62) {
   if (!ONOMICHI) return;
-  root.traverse((o) => { for (const m of [].concat(o.material || [])) if (m.isMeshStandardMaterial) m.envMapIntensity = k; });
+  const sum = 'iblIrradiance += getIBLIrradiance( geometryNormal );', all = '#include <lights_fragment_maps>', done = new Set();
+  const warm = sum + ' iblIrradiance = dot(iblIrradiance, vec3(0.3, 0.5, 0.2)) * vec3(1.2, 1.0, 0.76);';
+  root.traverse((o) => {
+    for (const m of [].concat(o.material || [])) {
+      if (!m.isMeshStandardMaterial || done.has(m)) continue;
+      done.add(m);
+      m.envMapIntensity = k;
+      const before = m.onBeforeCompile, key = m.customProgramCacheKey();
+      m.onBeforeCompile = function (sh, r) {
+        before.call(this, sh, r);
+        sh.fragmentShader = sh.fragmentShader.replace(all, THREE.ShaderChunk.lights_fragment_maps).replace(sum, warm);
+      };
+      m.customProgramCacheKey = () => 'room|' + key;
+    }
+  });
 }
 
 // ---------- 質感（onomichi/tex.js）を、いまの色の上に重ねる ----------
@@ -93,6 +107,9 @@ const PACK = ONOMICHI ? await (async () => {
   } };
 })() : null;
 
+// 空の映りこみ：ざらざらした面では、陰の空の光とほぼ同じになるので、そちらで代えて、環境マップを読む回数を減らす
+const IBL = THREE.ShaderChunk.lights_fragment_maps.replace('radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );',
+  'if (material.roughness < 0.7) radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ); else radiance += iblIrradiance * RECIPROCAL_PI;');
 const VERT = 'varying vec2 sLocal;\nvarying vec3 sP, sN;\nflat varying vec3 sSize;\nflat varying vec4 sPick;\n';
 /** どちらの材質でも使う、フラグメント側の道具。sUV・sGX・sGY は、いま貼っている場所と、その変わりかた */
 const FRAG = `uniform mediump sampler2DArray sColor, sRelief;
@@ -137,7 +154,8 @@ function inject(m, key, uniforms, vert, frag) {
       sNear = 1.0 - smoothstep(35.0, 60.0, length(vViewPosition));
 {\n${frag.main}\n  sBump *= sNear;\n}`)
       .replace('#include <roughnessmap_fragment>', ROUGH)
-      .replace('#include <normal_fragment_maps>', NORMAL);
+      .replace('#include <normal_fragment_maps>', NORMAL)
+      .replace('#include <lights_fragment_maps>', IBL);
   };
   m.customProgramCacheKey = () => key;
   return m;
@@ -355,7 +373,7 @@ export function leafMaterial(kind, sway, opts = {}) {
         float lk = ${sway.toFixed(3)} * max(0.0, position.y + ${kind === 'tuft' ? '0.0' : '0.5'}) / max(0.2, length(instanceMatrix[0].xyz));
         transformed.x += sin(uWind * 1.3 + lw.x * 0.35 + lw.z * 0.2) * lk; transformed.z += cos(uWind * 1.7 + lw.x * 0.6 + lw.y) * lk * 0.7;
       #endif`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')).replace('#include <lights_fragment_maps>', IBL);
   };
   m.customProgramCacheKey = () => `leaf|${kind}|${sway}`;
   return m;
