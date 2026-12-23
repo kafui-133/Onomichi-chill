@@ -2,7 +2,8 @@
 // 道は地形に沿う帯、急な小径は石段と石垣、商店街（本通り）はアーケードと店先、
 // 線路と踏切、電車、千光寺山ロープウェイ、天寧寺の三重塔、艮神社、渡船のりば。
 import * as THREE from 'three';
-import { litMaterial, surf, skin, metreUV } from './lookMaterials.js';
+import { litMaterial, surf, skin, metreUV, leafMap, leafMaterial, barkUV, wind } from './lookMaterials.js';
+import { ONOMICHI } from './look.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, glowTexture, seededRandom, speckle } from './util.js';
 import { quality } from './quality.js';
@@ -325,7 +326,7 @@ const STONE_WALL = { by: 'uv', tile: [1.5 / 2.6, 1 / 2.6], tone: 0.35, bump: 1.3
 // 模型（assets/models）の材質の名前 → 質感
 const MODEL_SKINS = [
   [/^(tile|tile_dark|roof|ridge)/, 'kawara'], [/^(plaster|wall|body)/, 'plaster'], [/^(cedar)/, 'yakisugi'],
-  [/^(wood|under|bark|lattice|frame|fence|shu|vermilion)/, 'wood'], [/^(stone|joint)/, 'granite'], [/^(conc)/, 'concrete'],
+  [/^(bark)/, 'bark'], [/^(wood|under|lattice|frame|fence|shu|vermilion)/, 'wood'], [/^(stone|joint)/, 'granite'], [/^(conc)/, 'concrete'],
   [/^(bronze|steel|copper|sash|rail|hanger)/, 'metal'],
 ];
 const groundUV = (pts, m = 4) => pts.flatMap((p) => [p[0] / m, p[2] / m]);
@@ -534,6 +535,16 @@ export class Town {
    * 葉の房が輪郭をぎざぎざに崩すので、多面体のかたちが見えなくなる
    */
   _leafKit() {
+    this._leafGeos = new Map();
+    this.barkMat = skin('bark', { color: 0xffffff });
+    if (ONOMICHI) {
+      this.leafMat = leafMaterial('leaf', 0.05, { vertexColors: true });
+      this.needleMat = leafMaterial('needle', 0.03, { vertexColors: true });
+      const depth = (k) => new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafMap(k), alphaTest: 0.42, side: THREE.DoubleSide });
+      this.leafDepth = depth('leaf');
+      this.needleDepth = depth('needle');
+      return;
+    }
     const tex = canvasTexture(512, 256, (g, w, h) => {
       const rr = seededRandom('leaf-atlas');
       // 左：葉のまだら（すき間なし）
@@ -558,7 +569,6 @@ export class Town {
     this.leafMat = lam(0xffffff, { vertexColors: true, map: tex, alphaTest: 0.45 });
     // 影も、葉の房のかたちで落とす
     this.leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.45 });
-    this._leafGeos = new Map();
   }
 
   /**
@@ -566,6 +576,7 @@ export class Town {
    * lo: いちばん下の暗さ（上が1）
    */
   _fluffGeo(key, lobes, cards, size, lo = 0.6) {
+    if (ONOMICHI && cards) return this._foliageGeo(key, lobes, cards, size, lo);
     if (this._leafGeos.has(key)) return this._leafGeos.get(key);
     const rr = seededRandom('fluff-' + key);
     const pos = [], nor = [], uv = [], col = [];
@@ -602,6 +613,58 @@ export class Town {
       const q = [P(-0.5, -0.35), P(0.5, -0.35), P(0.5, 0.65), P(-0.5, 0.65)], t = [[0.52, 0.02], [0.98, 0.02], [0.98, 0.98], [0.52, 0.98]];
       for (const idx of [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]]) for (const i of idx) {
         pos.push(...q[i]); nor.push(d.x, d.y, d.z); uv.push(...t[i]); col.push(...shadeAt(q[i][1], 1.06));
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    this._leafGeos.set(key, geo);
+    return geo;
+  }
+
+  /**
+   * 葉の房を重ねた樹冠（尾道さんぽの絵）。丸は小さく暗い芯にして奥をふさぎ、そのまわりを葉の房の板でおおう。
+   * 全体の大きさは、もとの丸の形（_fluffGeo）と同じ
+   */
+  _foliageGeo(key, lobes, cards, size, lo) {
+    if (this._leafGeos.has(key)) return this._leafGeos.get(key);
+    const rr = seededRandom('foliage-' + key), flat = key.startsWith('pine');
+    const pos = [], nor = [], uv = [], col = [];
+    let yMin = Infinity, yMax = -Infinity;
+    for (const [, y, , rad] of lobes) { yMin = Math.min(yMin, y - rad); yMax = Math.max(yMax, y + rad); }
+    const tint = (v, h = 1) => col.push(v * 0.98 * h, v, v * 0.88);
+    const v3 = new THREE.Vector3();
+    const up = (x, y, z) => { v3.set(x, y - (yMin * 0.75 + yMax * 0.25), z).normalize(); v3.y += 0.25; v3.normalize(); nor.push(v3.x, v3.y, v3.z); };
+    for (const [lx, ly, lz, rad] of lobes) {
+      const g = new THREE.IcosahedronGeometry(rad * 0.74, lobes.length > 1 ? 0 : 1), gp = g.attributes.position, gu = g.attributes.uv;
+      for (let i = 0; i < gp.count; i++) {
+        const x = gp.getX(i) + lx, y = gp.getY(i) + ly, z = gp.getZ(i) + lz;
+        pos.push(x, y, z); up(x, y, z);
+        uv.push(0.01 + gu.getX(i) * 0.48, 0.01 + gu.getY(i) * 0.98);
+        tint((lo + (1 - lo) * (y - yMin) / (yMax - yMin)) * 0.42);
+      }
+      g.dispose();
+    }
+    // 足もとの茂みは近くで見るので、画質を下げても葉をあまり減らさない
+    const low = quality.s.people, small = /^(shrub|bush|ball)/.test(key);
+    const n = Math.round(cards * (flat ? 1.5 : small ? 7 : 5) * (low < 0.5 ? (small ? 0.6 : 0.4) : low < 1 ? (small ? 0.8 : 0.6) : 1)), s0 = size * (flat ? 0.95 : 0.76);
+    const e = new THREE.Euler(), q = new THREE.Quaternion(), c = new THREE.Vector3(), p = new THREE.Vector3();
+    for (let k = 0; k < n; k++) {
+      const [lx, ly, lz, rad] = lobes[k % lobes.length];
+      // 丸の表面に、むらなく散らす（らせん状）
+      const i = Math.floor(k / lobes.length), m = Math.ceil(n / lobes.length), t = 1 - 2 * (i + 0.5) / m, a = i * 2.39996 + rr() * 0.8 + k, w = Math.sqrt(1 - t * t);
+      c.set(lx + Math.cos(a) * w * rad * 0.86, ly + t * rad * 0.86, lz + Math.sin(a) * w * rad * 0.86);
+      // 松は、ほぼ水平に。ほかは、いろいろな向きに
+      q.setFromEuler(flat ? e.set(-Math.PI / 2 + (rr() - 0.5) * 1.5, rr() * 6.3, (rr() - 0.5) * 0.9, 'YXZ') : e.set((rr() - 0.5) * 1.9, rr() * 6.3, rr() * 6.3, 'YXZ'));
+      const s2 = s0 * (0.8 + rr() * 0.45), hue = 0.88 + rr() * 0.24, v = 0.86 + rr() * 0.28;
+      const quad = [[-0.5, -0.5, 0.505, 0.01], [0.5, -0.5, 0.995, 0.01], [0.5, 0.5, 0.995, 0.99], [-0.5, 0.5, 0.505, 0.99]];
+      for (const j of [0, 1, 2, 0, 2, 3]) {
+        const [x, y, tu, tv] = quad[j];
+        p.set(x * s2, y * s2, 0).applyQuaternion(q).add(c);
+        pos.push(p.x, p.y, p.z); up(p.x, p.y, p.z); uv.push(tu, tv);
+        tint((lo + (1 - lo) * Math.min(1, Math.max(0, (p.y - yMin) / (yMax - yMin)) * 1.15)) * v * 1.06, hue);
       }
     }
     const geo = new THREE.BufferGeometry();
@@ -2007,7 +2070,7 @@ export class Town {
     if (cloth.length) this.group.add(instancedChunks(cloth, lam(0xffffff, { side: THREE.DoubleSide }), { detail: 80, receive: false }));
     if (heads.length) this.group.add(instancedChunks(heads, lam(0xffffff), { detail: 60, geo: new THREE.SphereGeometry(0.5, 10, 8) }));
     if (trunks.length) {
-      this.group.add(instancedChunks(trunks, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
+      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
   }
@@ -2122,15 +2185,23 @@ export class Town {
     // 町の木は、幹が見えるくらい樹冠を持ち上げる（窓からの眺めをふさがない範囲で）
     for (const b of townTrees) b.y += Math.max(0, Math.min(b.sx * 0.22, viewCap(b.x, b.z) - (b.y + b.sy) - 0.3));
     this.group.add(leafy(townTrees, clumpGeo));
-    this.group.add(leafy(forestTrees, simpleGeo));
+    if (ONOMICHI) {
+      // 上の森の木も、近くまで歩いて行けるところは葉の房をつける。向島の木（far）は軽い丸のまま
+      this.group.add(leafy(forestTrees.filter((b) => !b.far), this._fluffGeo('forest-tree', [[0, 0, 0, 0.86, 0]], 5, 0.95, 0.5)));
+      this.group.add(leafy(forestTrees.filter((b) => b.far), simpleGeo));
+    } else this.group.add(leafy(forestTrees, simpleGeo));
     this.group.add(instancedChunks(townTrees.map((b) => {
       const g = terrainY(b.x, b.z), top = b.y - b.sy * 0.35;
       return { x: b.x, y: (g + top) / 2 - 0.2, z: b.z, sx: 0.15 * b.sx + 0.08, sy: top - g + 0.4, sz: 0.15 * b.sx + 0.08, color: new THREE.Color().setHSL(0.07, 0.18, 0.2 + ((b.x * 7.1 + b.z) % 1 + 1) % 1 * 0.08) };
-    }), lam(0xffffff), { geo: new THREE.CylinderGeometry(0.7, 1, 1, 8), receive: false }));
+    }), this.barkMat, { geo: new THREE.CylinderGeometry(0.7, 1, 1, 8), receive: false }));
     // 松：葉の段（つぶした円錐、なめらかに）
     const pineGeo = new THREE.ConeGeometry(1, 1, 10);
-    this.group.add(instancedChunks(pines, mat, { geo: pineGeo }));
-    this.group.add(instancedChunks(pines.map((p) => ({ x: p.x, y: p.y - p.sy * 1.6, z: p.z, sx: 0.12, sy: p.sy * 2.6, sz: 0.12, color: new THREE.Color(0x4a3a2c) })), lam(0xffffff), { geo: new THREE.CylinderGeometry(1, 1, 1, 6) }));
+    if (ONOMICHI) {
+      const g = instancedChunks(pines, this.needleMat, { geo: this._fluffGeo('pine-far', [[0, -0.22, 0, 0.6, 0], [0.42, -0.3, 0.2, 0.42, 0], [-0.38, -0.28, 0.3, 0.42, 0], [0, 0.12, -0.2, 0.42, 0]], 14, 0.8, 0.5) });
+      g.traverse((o) => { if (o.isInstancedMesh) o.customDepthMaterial = this.needleDepth; });
+      this.group.add(g);
+    } else this.group.add(instancedChunks(pines, mat, { geo: pineGeo }));
+    this.group.add(instancedChunks(pines.map((p) => ({ x: p.x, y: p.y - p.sy * 1.6, z: p.z, sx: 0.12, sy: p.sy * 2.6, sz: 0.12, color: new THREE.Color(0x4a3a2c) })), this.barkMat, { geo: new THREE.CylinderGeometry(1, 1, 1, 6) }));
     this.group.add(leafy(shrubs, this._fluffGeo('shrub', [[0, 0, 0, 0.8, 0], [0.45, -0.1, 0.2, 0.55, 0], [-0.4, -0.1, -0.25, 0.55, 0]], 6, 0.62, 0.6), { cast: false }));
   }
 
@@ -2244,14 +2315,14 @@ export class Town {
     for (let k = 0; k < 3; k++) {
       const a = (k / 3) * Math.PI + 0.3, c = Math.cos(a) * 0.95, s2 = Math.sin(a) * 0.95;
       const q = [[-c, 0, -s2], [c, 0, s2], [c, 1, s2], [-c, 1, -s2]], t = [[0, 0.01], [1, 0.01], [1, 1], [0, 1]];
-      for (const i of [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]) { gp.push(...q[i]); gn.push(0, 1, 0); gu.push(...t[i]); }
+      for (const i of ONOMICHI ? [0, 1, 2, 0, 2, 3] : [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]) { gp.push(...q[i]); gn.push(0, 1, 0); gu.push(...t[i]); }
     }
     const grassGeo = new THREE.BufferGeometry();
     grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
     grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(gn, 3));
     grassGeo.setAttribute('uv', new THREE.Float32BufferAttribute(gu, 2));
     this.grassGeo = grassGeo;
-    this.grassMat = lam(0xffffff, { map: grassTexture(), alphaTest: 0.4 });
+    this.grassMat = ONOMICHI ? leafMaterial('tuft', 0.05) : lam(0xffffff, { map: grassTexture(), alphaTest: 0.4 });
     if (tufts.length) this.group.add(instancedChunks(tufts, this.grassMat, { detail: 70, cast: false, receive: true, geo: grassGeo }, 60));
     if (flowers.length) this.group.add(instancedChunks(flowers, lam(0xffffff), { detail: 50, cast: false, receive: false, geo: new THREE.IcosahedronGeometry(1, 0) }, 60));
   }
@@ -3594,17 +3665,23 @@ export class Town {
     for (; len < 20; len += 0.5) if (top + 0.15 - groundY(ex - ax * len, ez - az * len) <= len * 0.6 && walkable(ex - ax * (len + 0.6), ez - az * (len + 0.6))) break;
     const gx = ex - ax * len, gz = ez - az * len, g1 = groundY(gx, gz);
     addUpper(ex - ax * len / 2, ez - az * len / 2, len + 0.4, 2.2, Math.atan2(az, ax), g1 + 0.05, top + 0.15);
-    const steps = [];
-    const n = Math.ceil((top + 0.15 - g1) / 0.18), run = len / n;
+    // 鉄骨の階段：両わきの斜めの桁に、うすい木の踏み板と蹴込み板をわたす。手すりは、桁から立てた細い柱で受ける
+    const steps = [], iron = [];
+    const rise = top + 0.15 - g1, n = Math.ceil(rise / 0.18), run = len / n, slope = Math.atan2(rise, len), hyp = Math.hypot(len, rise);
+    const on = (u, y, sd = 0) => ({ x: ex - ax * u + Math.sin(yaw) * sd, y, z: ez - az * u + Math.cos(yaw) * sd, ry: yaw });
     for (let k = 0; k < n; k++) {
-      const u = len - (k + 0.5) * run, yTop = g1 + (k + 1) * (top + 0.15 - g1) / n;
-      steps.push({ x: ex - ax * u, y: (yTop + Math.max(g1, yTop - 0.5)) / 2, z: ez - az * u, sx: run + 0.02, sy: Math.max(0.18, Math.min(0.5, yTop - g1)), sz: 2.4, ry: yaw, color: '#a88660' });
+      const u = len - (k + 0.5) * run, yTop = g1 + (k + 1) * rise / n;
+      steps.push({ ...on(u + 0.02, yTop - 0.03), sx: run + 0.05, sy: 0.06, sz: 2.34, color: k % 2 ? '#a88660' : '#a28058' });
+      steps.push({ ...on(u + run / 2, yTop - 0.06 - rise / n / 2), sx: 0.025, sy: rise / n, sz: 2.34, color: '#7e6446' });
     }
-    for (const sd of [-1, 1]) {
-      const ox = Math.sin(yaw) * sd * 1.25, oz = Math.cos(yaw) * sd * 1.25;
-      const pitch = Math.atan2(top + 0.15 - g1, len);
-      steps.push({ x: ex - ax * len / 2 + ox, y: (g1 + top) / 2 + 0.95, z: ez - az * len / 2 + oz, sx: Math.hypot(len, top - g1), sy: 0.06, sz: 0.08, ry: yaw, rz: pitch, color: '#eeeeea' });
+    for (const sd of [-1.21, 1.21]) {
+      iron.push({ ...on(len / 2, g1 + rise / 2 - 0.12, sd), sx: hyp + 0.1, sy: 0.34, sz: 0.09, rz: slope, color: '#e8e8e4' });
+      iron.push({ ...on(len / 2, g1 + rise / 2 + 0.92, sd), sx: hyp, sy: 0.06, sz: 0.08, rz: slope, color: '#eeeeea' });
+      iron.push({ ...on(len / 2, g1 + rise / 2 + 0.5, sd), sx: hyp, sy: 0.03, sz: 0.03, rz: slope, color: '#eeeeea' });
+      const posts = Math.max(2, Math.round(len / 1.4));
+      for (let k = 0; k <= posts; k++) { const u = 0.06 + (len - 0.12) * k / posts; iron.push({ ...on(u, g1 + rise * (1 - u / len) + 0.42, sd), sx: 0.05, sy: 1.0, sz: 0.05, color: '#eeeeea' }); }
     }
+    this.group.add(instancedBoxes(iron, lam(0xffffff)));
     this.group.add(instancedBoxes(steps, lam(0xffffff)));
     this.interactables.push({ type: 'deck', name: '展望台', x: SUMMIT.x, z: SUMMIT.z, radius: 9, seat: { x: d.x + Math.sin(yaw) * -1.6, z: d.z - Math.cos(yaw) * 1.6, y: top + 0.43, yaw: 0, kind: 'deck' } });
   }
@@ -3873,7 +3950,7 @@ export class Town {
     if (boxes.length) this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 80 }));
     if (rocks.length) this.group.add(instancedChunks(rocks, lam(0xffffff), { detail: 80, geo: new THREE.IcosahedronGeometry(0.6, 1) }));
     if (trunks.length) {
-      this.group.add(instancedChunks(trunks, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
+      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
   }
@@ -4227,6 +4304,7 @@ export class Town {
         o.castShadow = !o.material.transparent;
         o.receiveShadow = true;
       });
+      if (ONOMICHI) this._modelLeaves(model);
       const g = new THREE.Group();
       g.add(model);
       place(g, model);
@@ -4249,6 +4327,36 @@ export class Town {
     for (const [a, b, e, f] of rects) {
       const lx = (a + b) / 2, lz = (e + f) / 2;
       addSolid(fit.x + lx * c + lz * sn, fit.z - lx * sn + lz * c, b - a, f - e, fit.yaw);
+    }
+  }
+
+  /** 模型の木の葉（なめらかでない丸の集まり）を、同じ位置と大きさの、葉の房の樹冠に差しかえる */
+  _modelLeaves(model) {
+    const found = [];
+    model.traverse((o) => { if (o.isMesh && /^leaf/.test(o.material.name)) found.push(o); });
+    for (const mesh of found) {
+      // つながった三角形ごと（＝丸ひとつごと）に分けて、それぞれの範囲を求める
+      const p = mesh.geometry.attributes.position, ix = mesh.geometry.index, n = ix ? ix.count : p.count, root = new Map(), v = new THREE.Vector3();
+      const find = (k) => { while (root.get(k) !== k) k = root.get(k); return k; };
+      const key = [];
+      for (let i = 0; i < n; i++) {
+        const k = ix ? ix.getX(i) : i;
+        v.fromBufferAttribute(p, k);
+        key[i] = v.toArray().map((q) => Math.round(q * 1000)).join();
+        if (!root.has(key[i])) root.set(key[i], key[i]);
+      }
+      for (let i = 0; i < n; i += 3) for (const j of [1, 2]) { const a = find(key[i]), b = find(key[i + j]); if (a !== b) root.set(b, a); }
+      const boxes = new Map();
+      for (let i = 0; i < n; i++) { const k = find(key[i]); if (!boxes.has(k)) boxes.set(k, new THREE.Box3()); boxes.get(k).expandByPoint(v.fromBufferAttribute(p, ix ? ix.getX(i) : i)); }
+      const list = [...boxes.values()].map((b, i) => {
+        const c = b.getCenter(new THREE.Vector3()), d = b.getSize(new THREE.Vector3()).divideScalar(1.16);
+        return { x: c.x, y: c.y, z: c.z, sx: d.x, sy: d.y, sz: d.z, ry: i * 1.7, color: mesh.material.color };
+      });
+      const crown = this._leafy(list, 'crown');
+      crown.position.copy(mesh.position); crown.quaternion.copy(mesh.quaternion); crown.scale.copy(mesh.scale);
+      mesh.parent.add(crown);
+      mesh.parent.remove(mesh);
+      mesh.geometry.dispose();
     }
   }
 
@@ -4411,7 +4519,7 @@ export class Town {
     }
     this.group.add(instancedChunks(parts, lam(0xffffff), { detail: 80 }));
     if (trunks.length) {
-      this.group.add(instancedChunks(trunks, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
+      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
   }
@@ -4621,7 +4729,7 @@ export class Town {
     addSolid(em.x, em.z, 2.8, 0.6, -fit.yaw);
     this.group.add(instancedChunks(parts, lam(0xffffff), { detail: 80 }));
     // 楠の大木：境内のまわりに3本（模型の1本とあわせて4本）。太い幹から枝が四方へひろがり、境内に影を落とす
-    const bark = lam(0x4a3f34), crowns = [];
+    const bark = skin('bark', { color: 0x4a3f34 }), crowns = [];
     const spots = [[-9.5, -3], [-7, -12], [9.5, -11]];
     spots.forEach(([lx, lz], ti) => {
       const q = W(lx, lz);
@@ -4633,14 +4741,14 @@ export class Town {
       const top = Math.min(y + (big ? 22 : 17 + r() * 4), limit);
       if (top - y < 9) return;
       const trunkH = (top - y) * 0.32;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.75, R, trunkH, 9), bark);
+      const trunk = new THREE.Mesh(barkUV(new THREE.CylinderGeometry(R * 0.75, R, trunkH, 9), R * 6, trunkH), bark);
       trunk.position.set(q.x, y + trunkH / 2, q.z);
       trunk.castShadow = true;
       this.group.add(trunk);
       // 根の張り出し
       for (let k = 0; k < 5; k++) {
         const a = k * 1.26 + r() * 0.4;
-        const root = new THREE.Mesh(new THREE.ConeGeometry(R * 0.45, 2.2, 5), bark);
+        const root = new THREE.Mesh(barkUV(new THREE.ConeGeometry(R * 0.45, 2.2, 5), R * 2.4, 2.2), bark);
         root.position.set(q.x + Math.cos(a) * R * 0.9, y + 0.35, q.z + Math.sin(a) * R * 0.9);
         root.rotation.set(Math.sin(a) * 1.2, 0, -Math.cos(a) * 1.2);
         this.group.add(root);
@@ -4653,7 +4761,7 @@ export class Town {
         const from = new THREE.Vector3(q.x, y + trunkH - 0.4, q.z);
         const to = new THREE.Vector3(q.x + Math.cos(a) * len * 0.8, y + trunkH + (top - y - trunkH) * 0.55, q.z + Math.sin(a) * len * 0.8);
         const d = to.clone().sub(from);
-        const limb = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.28, R * 0.5, d.length(), 6), bark);
+        const limb = new THREE.Mesh(barkUV(new THREE.CylinderGeometry(R * 0.28, R * 0.5, d.length(), 6), R * 2.4, d.length()), bark);
         limb.position.copy(from).addScaledVector(d, 0.5);
         limb.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
         limb.castShadow = true;
@@ -4973,15 +5081,16 @@ export class Town {
       for (let k = 0; k < 84; k++) { const a = q() * 7, d = Math.sqrt(q()) * 0.4 * h; tuft(w * 0.75 + Math.cos(a) * d, h / 2 + Math.sin(a) * d, 21, 150 + q() * 105); }
     });
     needle.wrapS = needle.wrapT = THREE.ClampToEdgeWrapping;
-    const leaf = lam(0xffffff, { vertexColors: true, map: needle, alphaTest: 0.4 });
-    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: needle, alphaTest: 0.4 });
+    const leaf = ONOMICHI ? this.needleMat : lam(0xffffff, { vertexColors: true, map: needle, alphaTest: 0.4 });
+    const depth = ONOMICHI ? this.needleDepth : new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: needle, alphaTest: 0.4 });
     const V = (x, y, z) => new THREE.Vector3(x, y, z), g0 = terrainY(-9, -14);
     const bark = canvasTexture(64, 64, (g, w, h) => { const q = seededRandom('bark'); g.fillStyle = '#8a8a8a'; g.fillRect(0, 0, w, h); for (let k = 0; k < 90; k++) { const v = 90 + q() * 150; g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.ellipse(q() * w, q() * h, 4 + q() * 4, 3 + q() * 3, q() * 3, 0, 7); g.fill(); g.strokeStyle = 'rgba(20,14,10,0.6)'; g.stroke(); } }, { repeat: [2, 7] });
-    const barkMat = lam(0x6e5440, { map: bark });
+    const barkMat = ONOMICHI ? skin('bark', { color: 0x6e5440 }) : lam(0x6e5440, { map: bark });
     /** だんだん細くなる、曲がった枝（管の輪を、先へ行くほど縮める） */
     const limb = (pts, r0, r1, seg) => {
       const curve = new THREE.CatmullRomCurve3(pts), geo = new THREE.TubeGeometry(curve, seg, 1, 8), p = geo.attributes.position, c = V(0, 0, 0), v = V(0, 0, 0);
       for (let i = 0; i <= seg; i++) { curve.getPointAt(i / seg, c); const k = r0 + (r1 - r0) * Math.pow(i / seg, 0.8); for (let j = 0; j <= 8; j++) { const n = i * 9 + j; v.fromBufferAttribute(p, n).sub(c).multiplyScalar(k).add(c); p.setXYZ(n, v.x, v.y, v.z); } }
+      barkUV(geo, r0 * 5, curve.getLength(), true);
       const m = new THREE.Mesh(geo, barkMat); m.castShadow = m.receiveShadow = true; this.group.add(m);
       return curve;
     };
@@ -5682,7 +5791,7 @@ export class Town {
     if (bitts.length) this.group.add(instancedChunks(bitts, lam(0xffffff), { detail: 70, geo: new THREE.CylinderGeometry(0.42, 0.5, 1, 8) }));
     if (planters.length) {
       this.group.add(instancedChunks(planters, lam(0xffffff), { detail: 90 }));
-      this.group.add(instancedChunks(trunks, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
+      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
     if (hulls.length) {
@@ -6158,7 +6267,7 @@ export class Town {
     if (solid.length) this.group.add(instancedChunks(solid, lam(0xffffff), { detail: 200 }));
     if (nets.length) this.group.add(instancedChunks(nets, litMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }), { detail: 160, cast: false }));
     if (trunks.length) {
-      this.group.add(instancedChunks(trunks, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
+      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
     if (clockAt) {
@@ -6443,7 +6552,7 @@ export class Town {
       shrubs.push({ x, y: y0 + sz * 0.35, z, sx: sz * 1.3, sy: sz * 0.8, sz: sz * 1.3, ry: r() * 6, color: r() < 0.2 ? ['#c86a8a', '#e8e4f0', '#d8a03a'][Math.floor(r() * 3)] : ['#3e6e34', '#4f7c3e', '#35602e'][Math.floor(r() * 3)] });
     }
     this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 90 }));
-    this.group.add(instancedChunks(trunks, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
+    this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
     this.group.add(this._leafy(crowns, 'crown'));
     this.group.add(this._leafy(shrubs, 'bush', { detail: 80 }));
 
@@ -7271,6 +7380,7 @@ export class Town {
 
   /** 毎フレーム。電車が近づいて鳴りはじめた踏切を返す */
   update(time, elapsed, dt) {
+    wind.value = elapsed;
     const night = time.p.night;
     if (this.bobTime) this.bobTime.value = elapsed;
     this.nightMats.forEach(({ mat, max }) => { mat.opacity = Math.min(max, night * 1.2); });

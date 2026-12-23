@@ -1,4 +1,5 @@
 // 空（グラデーション＋雲＋太陽）と尾道水道の海面シェーダー
+import { WATER_N } from './lookMaterials.js';
 import * as THREE from 'three';
 import { glowTexture, clamp, lerp, smoothstep } from './util.js';
 import { ONOMICHI } from './look.js';
@@ -285,6 +286,7 @@ export class Sea {
       uSpec: { value: 1 },
       uMoonDir: { value: new THREE.Vector3() },
       uNight: { value: 0 },
+      tWaves: { value: WATER_N },
       uWakes: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 0, 0)) },
     };
     const mat = new THREE.ShaderMaterial({
@@ -297,8 +299,12 @@ export class Sea {
           gl_Position = projectionMatrix * viewMatrix * w;
         }`,
       fragmentShader: /* glsl */ `
+        ${WATER_N ? '#define FINE_WAVES' : ''}
         ${NOISE_GLSL}
         ${SKY_GRAD_GLSL}
+        #ifdef FINE_WAVES
+        uniform sampler2D tWaves;
+        #endif
         uniform vec3 uDeep, uFogColor, uMoonDir;
         uniform float uFogNear, uFogFar, uFogDensity, uTime, uSpec, uNight;
         uniform vec4 uWakes[6]; // xy=位置(xz), z=強さ, w=進行方向の角度
@@ -327,16 +333,35 @@ export class Sea {
           float amp = 0.35 / (1. + dist * 0.0025);
           vec3 N = normalize(vec3(-dx * amp, 1., -dz * amp));
 
+          #ifdef FINE_WAVES
+          // 細かな波：向きと速さのちがう4枚の波の絵を重ねる。遠くはなだらかに
+          vec2 q = p * 1.6;
+          vec3 fine = (texture2D(tWaves, q / 27. + vec2(uTime / 34., uTime / 58.)) + texture2D(tWaves, q / 103. + vec2(uTime / 17., 0.) * .4)
+            + texture2D(tWaves, q.yx / 107. - vec2(-uTime / 19., uTime / 29.) * .4) + texture2D(tWaves, q / vec2(1091., 1027.) - vec2(uTime / 109., -uTime / 113.))).xyz * .5 - 1.;
+          float rough = 1. / (1. + dist * .0012);
+          N = normalize(vec3(N.x * .6 + fine.x * .34 * rough, 1., N.z * .6 + fine.y * .34 * rough));
+          #endif
           vec3 R = reflect(-V, N);
           R.y = abs(R.y);
+          vec3 Rs = R;   // 太陽・月のきらめき用
+          #ifdef FINE_WAVES
+          // 波立った海は、水平線ぎわでも鏡にはならず、少し上の空を映す（白っぽくならない）
+          R = normalize(R + vec3(0., .16, 0.));
+          vec3 sky = skyGradient(R);
+          float fres = 0.02 + 0.98 * pow(1. - max(dot(V, N), 0.), 4.) / 1.75;
+          #else
           vec3 sky = skyGradient(R);
           float fres = 0.04 + 0.96 * pow(1. - max(dot(V, N), 0.), 5.);
+          #endif
           vec3 col = mix(uDeep, sky, clamp(fres * 1.1, 0., 1.));
 
           // 太陽・月のきらめき（光の道）
-          float sp = pow(max(dot(R, uSunDir), 0.), 260.) * 3.0 + pow(max(dot(R, uSunDir), 0.), 30.) * 0.25;
+          float sp = pow(max(dot(Rs, uSunDir), 0.), 260.) * 3.0 + pow(max(dot(Rs, uSunDir), 0.), 30.) * 0.25;
+          #ifdef FINE_WAVES
+          sp = sp * 1.5 + pow(max(dot(Rs, uSunDir), 0.), 70.) * .9;   // 波にくだけて散る光の道
+          #endif
           col += uSunColor * sp * uSpec;
-          float mp = pow(max(dot(R, uMoonDir), 0.), 220.) * 1.6;
+          float mp = pow(max(dot(Rs, uMoonDir), 0.), 220.) * 1.6;
           col += vec3(1.0, 0.93, 0.8) * mp * uNight;
 
           // 船の引き波（白い筋）

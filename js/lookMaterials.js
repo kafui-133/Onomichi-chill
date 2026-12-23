@@ -23,7 +23,7 @@ export function dimEnvironment(root, k = 0.25) {
 
 // ---------- 質感（onomichi/tex.js）を、いまの色の上に重ねる ----------
 /** テクスチャ1枚の幅（m）。並びは、下の束（配列テクスチャ）の層の番号 */
-const WIDTH = { soil: 4, forest: 60, granite: 1.8, stonewall: 2.6, pave: 1.8, asphalt: 3.4, concrete: 3, plaster: 3.2, yakisugi: 2, wood: 1.2, kawara: 1.12, tin: 1.9 };
+const WIDTH = { soil: 4, forest: 60, granite: 1.8, stonewall: 2.6, pave: 1.8, asphalt: 3.4, concrete: 3, plaster: 3.2, yakisugi: 2, wood: 1.2, kawara: 1.12, tin: 1.9, bark: 0.9 };
 const KINDS = Object.keys(WIDTH), LAYER = Object.fromEntries(KINDS.map((k, i) => [k, i]));
 const means = new Map();
 const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -40,12 +40,35 @@ function meanColor(tex) {
   return m;
 }
 
+/** 樹皮：縦に走る厚い皮の筋と、ところどころの横の割れ目（上下左右につながる） */
+function barkTexture(S) {
+  const H = new Float32Array(S * S), color = new Uint8Array(S * S * 4), n = new Uint8Array(S * S * 4), k = new Uint8Array(S * S * 4), P = Math.PI * 2;
+  const rnd = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5; return v - Math.floor(v); };
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const w = u * 12 + 0.5 * Math.sin(P * (2 * v + u)) + 0.28 * Math.sin(P * (5 * v - 2 * u)) + 0.12 * Math.sin(P * (13 * v + 3 * u));
+    const c = ((Math.floor(w) % 12) + 12) % 12, f = w - Math.floor(w), q = v * 5 + rnd(c, 1) + 0.25 * f, qi = Math.floor(q) % 5, t = q - Math.floor(q);
+    const ridge = Math.min(1, Math.min(f, 1 - f) * 4.5), crack = Math.min(1, Math.min(t, 1 - t) * 14 + 0.25), grain = rnd(x, y), fiber = rnd(x, y >> 4);
+    const h = Math.sqrt(ridge) * crack, i = y * S + x, l = (46 + 96 * h) * (0.86 + 0.24 * rnd(c, qi + 7)) + (grain - 0.5) * 16 + (fiber - 0.5) * 18;
+    H[i] = h * 7 + fiber * 0.8 + grain * 0.4;
+    color[i * 4] = Math.max(0, l * 1.06); color[i * 4 + 1] = Math.max(0, l * 0.97); color[i * 4 + 2] = Math.max(0, l * 0.86); color[i * 4 + 3] = 255;
+    k[i * 4 + 1] = 240;
+  }
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = (H[y * S + (x + 1) % S] - H[y * S + (x + S - 1) % S]) * 0.55, dy = (H[((y + 1) % S) * S + x] - H[((y + S - 1) % S) * S + x]) * 0.55, l = 1 / Math.hypot(dx, dy, 1), i = (y * S + x) * 4;
+    n[i] = (0.5 - dx * l * 0.5) * 255; n[i + 1] = (0.5 - dy * l * 0.5) * 255;
+  }
+  const im = (data) => ({ image: { data, width: S, height: S } });
+  return { map: im(color), normalMap: im(n), roughnessMap: im(k) };
+}
+
 /**
- * 12種類の質感を、2枚の配列テクスチャ（色／凹凸と粗さ）に束ねる。材質ごとにテクスチャを切りかえずにすみ、
+ * 13種類の質感を、2枚の配列テクスチャ（色／凹凸と粗さ）に束ねる。材質ごとにテクスチャを切りかえずにすみ、
  * 1つの材質の中で、木・しっくい・トタンなどを選べる。ほかの絵では作らない（読みこみも重くならない）
  */
 const PACK = ONOMICHI ? await (async () => {
   const T = await makeTextures(async () => {});
+  T.bark = barkTexture(T.soil.map.image.width);
   const S = T.soil.map.image.width, N = S * S * 4, color = new Uint8Array(N * KINDS.length), relief = new Uint8Array(N * KINDS.length);
   const inv = [];
   KINDS.forEach((k, l) => {
@@ -64,7 +87,7 @@ const PACK = ONOMICHI ? await (async () => {
     t.needsUpdate = true;
     return t;
   };
-  return { mean: Object.fromEntries(KINDS.map((k) => [k, meanColor(T[k].map).clone()])), uniforms: {
+  return { cards: { leaf: T.leaf, needle: T.needle, tuft: T.tuft }, waterN: T.waterN, mean: Object.fromEntries(KINDS.map((k) => [k, meanColor(T[k].map).clone()])), uniforms: {
     sColor: { value: array(color, true) }, sRelief: { value: array(relief, false) },
     sInv: { value: inv }, sWide: { value: KINDS.map((k) => WIDTH[k]) },
   } };
@@ -199,7 +222,7 @@ const PICKS = {
   tin: `sPick = vec4(${L('tin')}, 0.95, 1.0, 1.0);`,
 };
 /** 模型の材質（形にそった UV を metreUV で作ってある） */
-const MODEL = { kawara: [1, 1, 0.6], plaster: [0.8, 0.8, 0.8], yakisugi: [1, 1, 0.7], wood: [0.8, 0.8, 0.5], granite: [0.8, 0.9, 0.6], concrete: [0.8, 0.7, 0.6] };
+const MODEL = { kawara: [1, 1, 0.6], plaster: [0.8, 0.8, 0.8], yakisugi: [1, 1, 0.7], wood: [0.8, 0.8, 0.5], granite: [0.8, 0.9, 0.6], concrete: [0.8, 0.7, 0.6], bark: [1, 1.2, 0.6] };
 
 /**
  * 建物・小物の質感。kind は 'auto' | 'wall' | 'roof' | 'tin'、模型用の質感の名前（MODEL）、'metal'（絵なしの金属）。
@@ -218,6 +241,9 @@ export function skin(kind, opts = {}) {
         sSeed = sMat[3].xyz;
         ${roof ? '' : 'sP = position * sSize + fract(sSeed.zxz * 0.37) * vec3(7.0, 0.0, 7.0); sN = normal;'}
       #endif
+      ${kind === 'bark' ? `#ifdef USE_INSTANCING
+        sLocal = uv * vec2(3.0 * sSize.x, sSize.y) + fract(sSeed.xz * 0.37);   // 円柱を1周 → 幹まわりの長さ
+      #endif` : ''}
       ${model ? `sPick = vec4(${LAYER[kind]}.0, ${model.map((v) => v.toFixed(2)).join(', ')});` : PICKS[kind]}`;
   // 屋根は、流れの向き（下りる方向）にそって瓦を並べる。ほかは面の向きごとに貼り、木目は長いほうへ流す
   const place = model ? 'sUV = sLocal; sGX = dFdx(sUV); sGY = dFdy(sUV);' : roof ? `
@@ -266,6 +292,80 @@ export function metreUV(geo, kind) {
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   return g;
+}
+
+// ---------- 葉・松葉・草と、水面 ----------
+/** 風の時刻（town.update が進める）。草や葉が、株ごとに少しずれてゆれる */
+export const wind = { value: 0 };
+/** 水面の細かな波（法線）。ほかの絵では null */
+export const WATER_N = PACK?.waterN ?? null;
+/**
+ * 葉の絵を、平均の明るさにそろえた無彩色に近い絵にする（色は、木ごとの色を掛けてつける）。
+ * 'leaf'・'needle' は 512×256 で、左半分がすき間のない葉、右半分が葉の房（まわりは透明）。'tuft' は 256×128 の草の束だけ
+ */
+const leafMaps = new Map();
+export function leafMap(kind) {
+  if (leafMaps.has(kind)) return leafMaps.get(kind);
+  const src = PACK.cards[kind].image, h = src.height, w = src.width, two = kind !== 'tuft', W = w * 2;
+  const c = document.createElement('canvas'); c.width = W; c.height = h;
+  const g = c.getContext('2d');
+  if (two) {
+    g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip();
+    g.fillStyle = kind === 'leaf' ? '#3a4a1e' : '#26361e'; g.fillRect(0, 0, w, h);
+    // 小さくした葉の房を、すき間なく散らす
+    for (let k = 0; k < 90; k++) { const u = (k * 0.618034) % 1, v = (k * 0.754878) % 1; g.drawImage(src, u * w * 1.2 - w * 0.4, v * h * 1.2 - h * 0.4, w * 0.6, h * 0.6); }
+    g.restore();
+  }
+  if (two) g.drawImage(src, w, 0);
+  else {
+    for (const [x, k] of [[0, 0.8], [w, 0.78], [w * 0.5, 1]]) g.drawImage(src, x, h * (1 - k), w, h * k);
+    // 根もとは暗く
+    g.globalCompositeOperation = 'source-atop';
+    const gr = g.createLinearGradient(0, h, 0, h * 0.35);
+    gr.addColorStop(0, 'rgba(18,22,8,0.75)'); gr.addColorStop(1, 'rgba(18,22,8,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, W, h);
+  }
+  const d = g.getImageData(0, 0, W, h).data, out = new Uint8Array(d.length), m = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { n++; for (let k = 0; k < 3; k++) m[k] += toLinear(d[i + k] / 255); }
+  const lin = [0, 0, 0], enc = (v) => 255 * Math.min(1, v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+  for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4, o = ((h - 1 - y) * W + x) * 4, a = d[i + 3];
+    // 透明なところも葉の色で埋める（ふちが黒くならないように）
+    for (let k = 0; k < 3; k++) lin[k] = a > 40 ? toLinear(d[i + k] / 255) * n / m[k] : 0.8;
+    const av = (lin[0] + lin[1] + lin[2]) / 3;
+    for (let k = 0; k < 3; k++) out[o + k] = enc(0.42 * (av + (lin[k] - av) * 0.8));
+    out[o + 3] = a;
+  }
+  const t = new THREE.DataTexture(out, W, h, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.needsUpdate = true;
+  leafMaps.set(kind, t);
+  return t;
+}
+/** 葉・草の材質。板の裏から見ても、表と同じ向きの光を受ける（裏だけ暗くならない）。sway はゆれの大きさ（m） */
+export function leafMaterial(kind, sway, opts = {}) {
+  const m = litMaterial({ ...opts, map: leafMap(kind), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.82 });
+  if (kind === 'tuft') m.color.setRGB(0.86, 0.9, 0.5, THREE.LinearSRGBColorSpace); else m.color.multiplyScalar(1.7);
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uWind = wind;
+    sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec3 lw = instanceMatrix[3].xyz + position * 2.0;
+        float lk = ${sway.toFixed(3)} * max(0.0, position.y + ${kind === 'tuft' ? '0.0' : '0.5'}) / max(0.2, length(instanceMatrix[0].xyz));
+        transformed.x += sin(uWind * 1.3 + lw.x * 0.35 + lw.z * 0.2) * lk; transformed.z += cos(uWind * 1.7 + lw.x * 0.6 + lw.y) * lk * 0.7;
+      #endif`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
+  };
+  m.customProgramCacheKey = () => `leaf|${kind}|${sway}`;
+  return m;
+}
+/** 円柱や管の UV を、幹まわり・長さの m に直す（skin('bark') 用）。along: 長さが u の形（TubeGeometry） */
+export function barkUV(geo, around, length, along = false) {
+  if (!ONOMICHI) return geo;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { const u = uv.getX(i), v = uv.getY(i); if (along) uv.setXY(i, v * around, u * length); else uv.setXY(i, u * around, v * length); }
+  return geo;
 }
 
 // ---------- 猫の毛並み ----------
