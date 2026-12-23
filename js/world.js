@@ -1,7 +1,7 @@
 // 遠景：向島の造船所クレーン・尾道大橋・瀬戸内の島影。
 // 尾道と向島の地形・道・建物は実データから town.js が作る。
 import * as THREE from 'three';
-import { litMaterial } from './lookMaterials.js';
+import { litMaterial, surf } from './lookMaterials.js';
 import { windowMaterial, boxWallMaterial } from './townKit.js';
 import { seededRandom, glowTexture, canvasTexture } from './util.js';
 import { SEA_Y, BOUNDS, straitAt, demAt } from './townMap.js';
@@ -610,7 +610,7 @@ export class World {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    this.group.add(new THREE.Mesh(geo, this.mat(0xffffff, { vertexColors: true })));
+    this.group.add(new THREE.Mesh(geo, surf('forest', { vertexColors: true }, { by: 'xz' })));
   }
 
   update(time, elapsed) {

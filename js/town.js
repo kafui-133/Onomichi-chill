@@ -2,7 +2,7 @@
 // 道は地形に沿う帯、急な小径は石段と石垣、商店街（本通り）はアーケードと店先、
 // 線路と踏切、電車、千光寺山ロープウェイ、天寧寺の三重塔、艮神社、渡船のりば。
 import * as THREE from 'three';
-import { litMaterial } from './lookMaterials.js';
+import { litMaterial, surf } from './lookMaterials.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, glowTexture, seededRandom, speckle } from './util.js';
 import { quality } from './quality.js';
@@ -320,6 +320,8 @@ function pavingTexture(kind) {
     g.fillStyle = '#d8d4ca'; g.fillRect(0, h - 4, 4, 4);
   });
 }
+// 石垣の UV は、横 1.5m・縦 1m で1。質感の1枚（2.6m）に合わせる
+const STONE_WALL = { by: 'uv', tile: [1.5 / 2.6, 1 / 2.6], tone: 0.35, bump: 1.3 };
 const groundUV = (pts, m = 4) => pts.flatMap((p) => [p[0] / m, p[2] / m]);
 
 /** 自転車（長さ1.75m、前が +X）。枠は白（並べるときの色が乗る）、タイヤ・サドルは黒、前かごと泥よけは灰色 */
@@ -639,7 +641,7 @@ export class Town {
       }
       speckle(g, w, h, 5000, 0.1, rr);
     });
-    const mat = lam(0xffffff, { vertexColors: true, map: ground });
+    const mat = surf('terrain', { vertexColors: true, map: ground }, { by: 'xz', tone: 0.6, gain: 1.1 });
     const UV = 1 / 8;
     const colorAt0 = (x, z, y) => {
       const above = y - SEA_Y;
@@ -774,7 +776,7 @@ export class Town {
         for (const o of [-hw, hw]) tb.quad(P(a, o, SEA_Y - 3), P(b, o, SEA_Y - 3), P(b, o), P(a, o), c);
       }
     }
-    const m = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(tb.build(), surf('concrete', { vertexColors: true, side: THREE.DoubleSide }));
     m.receiveShadow = true;
     this.group.add(m);
     if (blockPos.length) {
@@ -803,11 +805,11 @@ export class Town {
         g2.fillRect(0, 0, w, h);
       });
       tex.wrapT = THREE.ClampToEdgeWrapping;
-      const bm = new THREE.Mesh(g, lam(0xffffff, { map: tex, side: THREE.DoubleSide }));
+      const bm = new THREE.Mesh(g, surf('concrete', { map: tex, side: THREE.DoubleSide }, { keep: true }));
       bm.receiveShadow = true;
       this.group.add(bm);
     }
-    const dm = new THREE.Mesh(deck.build(), lam(0xffffff, { vertexColors: true, map: pavingTexture('concrete'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -1 }));
+    const dm = new THREE.Mesh(deck.build(), surf('pave', { vertexColors: true, map: pavingTexture('concrete'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.5, polygonOffsetUnits: -1 }, { by: 'xz', gain: 0.95, tone: 0.8 }));
     dm.receiveShadow = true;
     this.group.add(dm);
   }
@@ -888,8 +890,13 @@ export class Town {
 
   /** 道：地面メッシュと同じ高さ（三角形補間）に、細かく分けた帯を少し浮かせて敷く */
   _roads() {
-    const mk = (kind, f) => litMaterial({ map: this._texture(kind), polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: f * 2 });
-    const mats = { asphalt: mk('asphalt', -1), tile: mk('tile', -2), stone: mk('stone', -3) };
+    const mk = (kind, f, tex, o) => surf(tex, { map: this._texture(kind), polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: f * 2 }, o);
+    // 質感は、アスファルトは真上から、敷石は道の向きにそって（u は道の幅、v は下の vScale）
+    const mats = {
+      asphalt: mk('asphalt', -1, 'asphalt', { by: 'xz', edge: 'road' }),
+      tile: mk('tile', -2, 'pave', { by: 'uv', tile: [2 / 1.8, 2 / 1.8], tone: 1, gain: 1.45, sky: 0.35 }),
+      stone: mk('stone', -3, 'pave', { by: 'uv', tile: [1.25, 1.6 / 1.8], tone: 1, gain: 1.35, sky: 0.55, edge: 'kerb' }),
+    };
     const batches = { asphalt: new TriBatch(), tile: new TriBatch(), stone: new TriBatch() };
     const white = new THREE.Color(1, 1, 1);
     // v 方向（道の長さ）の模様の大きさ
@@ -1070,8 +1077,8 @@ export class Town {
         });
       }
     }
-    this.group.add(instancedChunks(treads, lam(0xffffff, { map: this._texture('granite') })));
-    const wm = new THREE.Mesh(walls.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, map: this._texture('wall') }));
+    this.group.add(instancedChunks(treads, surf('granite', { map: this._texture('granite') }, { by: 'box', tone: 0.7, sky: 0.7 })));
+    const wm = new THREE.Mesh(walls.build(), surf('stonewall', { vertexColors: true, side: THREE.DoubleSide, map: this._texture('wall') }, STONE_WALL));
     wm.receiveShadow = true;
     wm.castShadow = true;
     this.group.add(wm);
@@ -1552,7 +1559,7 @@ export class Town {
       tb.quad([corners[0][0], top, corners[0][1]], [corners[3][0], top, corners[3][1]], [corners[2][0], top, corners[2][1]], [corners[1][0], top, corners[1][1]], sc);
     }
     if (tb.pos.length) {
-      const mesh = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, map: this._texture('wall') }));
+      const mesh = new THREE.Mesh(tb.build(), surf('stonewall', { vertexColors: true, side: THREE.DoubleSide, map: this._texture('wall') }, STONE_WALL));
       mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh);
     }
@@ -2047,9 +2054,9 @@ export class Town {
       }
     }
     if (!count) return;
-    const sm = new THREE.Mesh(soil.build(), lam(0xffffff, { vertexColors: true, map: this._texture('granite'), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const sm = new THREE.Mesh(soil.build(), surf('soil', { vertexColors: true, map: this._texture('granite'), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { by: 'xz' }));
     sm.receiveShadow = true;
-    const wm = new THREE.Mesh(wall.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, map: this._texture('wall') }));
+    const wm = new THREE.Mesh(wall.build(), surf('stonewall', { vertexColors: true, side: THREE.DoubleSide, map: this._texture('wall') }, STONE_WALL));
     wm.castShadow = wm.receiveShadow = true;
     this.group.add(sm, wm);
     this.group.add(instancedChunks(crops, lam(0xffffff), { detail: 120, geo: roundIco(0.5) }));
@@ -2848,7 +2855,7 @@ export class Town {
         tb.quad(P(1.2, 1, 0.12), P(1.2, 1, 0.2), P(-1.2, 1, 0.2), P(-1.2, 1, 0.12), cTieSide);
       }
     }
-    const trackMesh = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const trackMesh = new THREE.Mesh(tb.build(), surf('granite', { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { by: 'xz', bump: 1.5 }));
     trackMesh.receiveShadow = true;
     this.group.add(trackMesh);
     this._catenary(railY);
@@ -3143,7 +3150,7 @@ export class Town {
       flush();
     }
     if (wb.pos.length) {
-      const wall = new THREE.Mesh(wb.build(), lam(0xffffff, { map: stone, vertexColors: true, side: THREE.DoubleSide }));
+      const wall = new THREE.Mesh(wb.build(), surf('stonewall', { map: stone, vertexColors: true, side: THREE.DoubleSide }, { ...STONE_WALL, tile: [3 / 2.6, 3 / 2.6] }));
       wall.receiveShadow = true;
       wall.castShadow = true;
       this.group.add(wall);
@@ -3710,7 +3717,7 @@ export class Town {
       }
     }
     if (parks.length) {
-      const sand = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.6, polygonOffsetUnits: -1 }));
+      const sand = new THREE.Mesh(tb.build(), surf('asphalt', { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.6, polygonOffsetUnits: -1 }, { by: 'xz', tile: 2.4 }));
       sand.receiveShadow = true;
       this.group.add(sand);
     }
@@ -4203,7 +4210,7 @@ export class Town {
       const P = (px, pz) => [px, groundY(px, pz) + 0.05, pz];
       tb.quad(P(qx, qz), P(qx, qz + 1.2), P(qx + 1.2, qz + 1.2), P(qx + 1.2, qz), col);
     }
-    const ground = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.6, polygonOffsetUnits: -1 }));
+    const ground = new THREE.Mesh(tb.build(), surf('asphalt', { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.6, polygonOffsetUnits: -1 }, { by: 'xz', tile: 2.4 }));
     ground.receiveShadow = true;
     this.group.add(ground);
     const parts = [], trunks = [], crowns = [];
@@ -4426,7 +4433,7 @@ export class Town {
       const P = (ax, az) => { const w = W(ax, az); return [w.x, groundY(w.x, w.z) + 0.04, w.z]; };
       tb.quad(P(lx, lz), P(lx, lz + cell), P(lx + cell, lz + cell), P(lx + cell, lz), col);
     }
-    const gravel = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.6, polygonOffsetUnits: -1 }));
+    const gravel = new THREE.Mesh(tb.build(), surf('asphalt', { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.6, polygonOffsetUnits: -1 }, { by: 'xz', tile: 2.4 }));
     gravel.receiveShadow = true;
     this.group.add(gravel);
     // 石の玉垣：境内のふち（参道の正面と、道が通るところは空ける）
@@ -5103,10 +5110,10 @@ export class Town {
       }
     }
     const lawnTex = canvasTexture(256, 256, (g, w, h) => { const q = seededRandom('lawn'); g.fillStyle = '#d8d8d0'; g.fillRect(0, 0, w, h); for (let k = 0; k < 5200; k++) { const v = 150 + q() * 105; g.strokeStyle = `rgba(${v},${v},${v * 0.86},0.6)`; const x = q() * w, y = q() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (q() - 0.5) * 5, y - 3 - q() * 5); g.stroke(); } });
-    const lawnMesh = new THREE.Mesh(lawnTb.build(), lam(0xffffff, { vertexColors: true, map: lawnTex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.7, polygonOffsetUnits: -1 }));
+    const lawnMesh = new THREE.Mesh(lawnTb.build(), surf('soil', { vertexColors: true, map: lawnTex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.7, polygonOffsetUnits: -1 }, { by: 'xz', tone: 0.6, keep: true }));
     lawnMesh.receiveShadow = true;
     this.group.add(lawnMesh, instancedChunks(blades, this.grassMat, { detail: 55, cast: false, geo: this.grassGeo }, 40));
-    const ground = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, map: pavingTexture('plaza'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.7, polygonOffsetUnits: -1 }));
+    const ground = new THREE.Mesh(tb.build(), surf('pave', { vertexColors: true, map: pavingTexture('plaza'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.7, polygonOffsetUnits: -1 }, { by: 'xz', gain: 0.95, tone: 0.8 }));
     ground.receiveShadow = true;
     this.group.add(ground);
 
@@ -5407,7 +5414,7 @@ export class Town {
       }
     }
     if (lot.pos.length) {
-      const m = new THREE.Mesh(lot.build(), lam(0xffffff, { vertexColors: true, map: pavingTexture('concrete'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.4, polygonOffsetUnits: -1 }));
+      const m = new THREE.Mesh(lot.build(), surf('pave', { vertexColors: true, map: pavingTexture('concrete'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.4, polygonOffsetUnits: -1 }, { by: 'xz', gain: 0.95, tone: 0.8 }));
       m.receiveShadow = true;
       this.group.add(m);
     }
@@ -5518,7 +5525,7 @@ export class Town {
       }
     }
     if (buoys.length) { const bg = instancedChunks(buoys, lam(0xffffff), { detail: 200, geo: new THREE.SphereGeometry(0.5, 10, 8) }); bg.name = 'buoys'; this.group.add(bg); }
-    const ground = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, map: pavingTexture('brick'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const ground = new THREE.Mesh(tb.build(), surf('pave', { vertexColors: true, map: pavingTexture('brick'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { by: 'xz', gain: 0.95, tone: 0.8 }));
     ground.receiveShadow = true;
     this.group.add(ground);
     if (rail.length) this.group.add(instancedChunks(rail, lam(0xffffff), { detail: 90, receive: false }));
@@ -5835,7 +5842,7 @@ export class Town {
       const P = (aa, bb) => { const p = W(aa, bb); return [p.x, Y + 0.04, p.z]; };
       tb.quad(P(a, b), P(a + G, b), P(a + G, b + G), P(a, b + G), white, [a / 8, b / 8, (a + G) / 8, b / 8, (a + G) / 8, (b + G) / 8, a / 8, (b + G) / 8]);
     }
-    const gm = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, map: sand, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const gm = new THREE.Mesh(tb.build(), surf('asphalt', { vertexColors: true, map: sand, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { by: 'xz', tile: 2.4 }));
     gm.receiveShadow = true;
     this.group.add(gm);
     // トラック：まっすぐな2本と、両はしの半円（白線、2本）
@@ -6243,7 +6250,7 @@ export class Town {
     joint.position.set(P.x, y0 + 0.045, P.z);
     joint.receiveShadow = true;
     this.group.add(joint);
-    const pave = new THREE.Mesh(tb.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+    const pave = new THREE.Mesh(tb.build(), surf('granite', { vertexColors: true, side: THREE.DoubleSide }));
     pave.receiveShadow = true;
     this.group.add(pave);
 
@@ -6394,7 +6401,7 @@ export class Town {
     const W = 8, D = 6;
     // 石垣の基礎（谷側は高く）
     const baseH = floor - low + 0.3;
-    add(new THREE.BoxGeometry(W + 1, baseH, D + 1), litMaterial({ color: 0xc4beb2, map: this._texture('wall') }), 0, floor - baseH / 2, 0);
+    add(new THREE.BoxGeometry(W + 1, baseH, D + 1), surf('stonewall', { color: 0xc4beb2, map: this._texture('wall') }, { tone: 0.35 }), 0, floor - baseH / 2, 0);
     // 一階：焦げ茶の板壁、上は白い漆喰
     add(new THREE.BoxGeometry(W, 2.8, D), 0x4e3828, 0, floor + 1.4, 0);
     add(new THREE.BoxGeometry(W + 0.02, 0.7, D + 0.02), 0xece6da, 0, floor + 2.45, 0);
@@ -6602,7 +6609,7 @@ export class Town {
       }
     }
     if (wall.pos.length) {
-      const m = new THREE.Mesh(wall.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(wall.build(), surf('concrete', { vertexColors: true, side: THREE.DoubleSide }));
       m.castShadow = m.receiveShadow = true;
       this.group.add(m);
     }
@@ -6637,7 +6644,7 @@ export class Town {
       let low = 0;
       for (const u of [-5.5, 0, 5.5]) for (const v of [-6.5, 0, 6.5]) { const q = at(u, v); low = Math.min(low, terrainY(q.x, q.z) - y0); }
       const baseH = 0.5 - low + 0.4;
-      add(new THREE.BoxGeometry(11, baseH, 13), litMaterial({ color: 0xc4beb2, map: this._texture('wall') }), 0, 0.1 - baseH / 2, 0);
+      add(new THREE.BoxGeometry(11, baseH, 13), surf('stonewall', { color: 0xc4beb2, map: this._texture('wall') }, { tone: 0.35 }), 0, 0.1 - baseH / 2, 0);
       add(new THREE.BoxGeometry(10.9, 0.04, 12.9), 0xb8b2a6, 0, 0.11, 0);
       // 本殿（うしろ、一段高く）と拝殿（前）。朱の柱、白い壁、銅板の緑の屋根
       const vermilion = 0xc8442e, roofC = sea ? 0x4e7a6a : 0x3c4148;
