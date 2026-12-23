@@ -1,5 +1,6 @@
 // 尾道水道を行き交う船：渡船（向島との往復）、小さな漁船、ゆっくりの貨物船
 import * as THREE from 'three';
+import { litMaterial } from './lookMaterials.js';
 import { SEA_LEVEL } from './world.js';
 import { FERRY_ROUTES, BOUNDS, straitAt } from './townMap.js';
 import { glowTexture, rand, pick } from './util.js';
@@ -39,7 +40,7 @@ function hullGeometry(len, beam, h, { bow = 0.28, doubleEnded = false } = {}) {
 
 function buildBoat(type) {
   const g = new THREE.Group();
-  const lam = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
+  const lam = (c, o = {}) => litMaterial({ color: c, ...o });
   const box = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); g.add(m); return m; };
   let len, beam, lights = [];
   if (type === 'ferry') {
@@ -91,7 +92,7 @@ function buildBoat(type) {
     box(2.3, 0.1, 2.1, lam(0xe6e2d8), -1.6, 2.75, 0);
     box(0.07, 4, 0.07, lam(0x555555), -1.2, 3.8, 0);
     box(2.6, 0.05, 0.05, lam(0x555555), -1.2, 4.6, 0).rotation.y = Math.PI / 2;
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), new THREE.MeshLambertMaterial({ color: pick([0xd03a30, 0x2a5aa8, 0xf2c53a]), side: THREE.DoubleSide }));
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), litMaterial({ color: pick([0xd03a30, 0x2a5aa8, 0xf2c53a]), side: THREE.DoubleSide }));
     flag.position.set(-1.7, 5.4, 0);
     g.add(flag);
     box(0.8, 0.6, 0.9, lam(0x5a6a72), -len / 2 + 1.2, 1.4, 0);

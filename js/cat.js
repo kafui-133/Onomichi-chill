@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { canvasTexture, clamp, damp, lerp, seededRandom } from './util.js';
 import { SILL_Y } from './room.js';
+import { addFur, furNear } from './lookMaterials.js';
 
 export const LEVEL_THRESHOLDS = [0, 4, 10, 18];
 const STORAGE_KEY = 'onomichi-cat-affection';
@@ -669,6 +670,14 @@ export class Cat {
     }
     this.root.add(this.tail);
 
+    // 近くで見たときの毛並み（尾道さんぽの絵だけ）
+    const furry = [[this.body, 0.012], [skull, 0.006, true]];
+    for (const f of Object.values(this.fore)) f.elb.parent.traverse((o) => { if (o.isMesh) furry.push([o, 0.006]); });
+    // 太ももは、座るとすねと重なり、腹の白い毛がひざから突き抜けるので、毛をつけない
+    for (const h of Object.values(this.hind)) h.thigh.traverse((o) => { if (o.isMesh && o.material !== fur) furry.push([o, 0.006]); });
+    for (const seg of this.tailSegs) furry.push([seg.children[0], 0.01]);
+    this.fur = addFur(furry);
+
     // クリック判定用の見えない当たり
     this.hitbox = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
     this.hitbox.position.y = 0.18;
@@ -784,6 +793,7 @@ export class Cat {
 
   // ---------- 毎フレーム ----------
   update(dt, elapsed, camera) {
+    furNear(this.fur, this.root, camera);
     this.clickCooldown = Math.max(0, this.clickCooldown - dt);
     this.glance = Math.max(0, this.glance - dt);
     this.earsBack = Math.max(0, this.earsBack - dt);

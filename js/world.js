@@ -1,6 +1,8 @@
 // 遠景：向島の造船所クレーン・尾道大橋・瀬戸内の島影。
 // 尾道と向島の地形・道・建物は実データから town.js が作る。
 import * as THREE from 'three';
+import { litMaterial, surf } from './lookMaterials.js';
+import { windowMaterial, boxWallMaterial } from './townKit.js';
 import { seededRandom, glowTexture, canvasTexture } from './util.js';
 import { SEA_Y, BOUNDS, straitAt, demAt } from './townMap.js';
 
@@ -24,7 +26,7 @@ export class World {
   }
 
   mat(color, opts = {}) {
-    return new THREE.MeshLambertMaterial({ color, ...opts });
+    return litMaterial({ color, ...opts });
   }
 
   /** InstancedMesh で家を並べる（胴体＋切妻屋根） */
@@ -35,7 +37,7 @@ export class World {
     // 三角柱：長さ方向を x に、頂点（棟）を上に向ける
     roofGeo.rotateZ(Math.PI / 2);
     roofGeo.rotateX(-Math.PI / 2);
-    const bodies = new THREE.InstancedMesh(bodyGeo, this.houseWallMap ? this.mat(0xffffff, { map: this.houseWallMap }) : this.mat(0xffffff), list.length);
+    const bodies = new THREE.InstancedMesh(bodyGeo, this.houseWallMap ? (this._boxWall = this._boxWall || boxWallMaterial(this.houseWallMap)) : this.mat(0xffffff), list.length);
     // 瓦の列（棟にそって並ぶ）。三角柱の UV は、u が屋根をまわる向き、v が棟の向き
     if (!this.roofTile) {
       this.roofTile = canvasTexture(64, 64, (g, w, h) => {
@@ -101,7 +103,7 @@ export class World {
         this.group.add(mesh);
       };
       put(frames, this.mat(0xe6e2d8), 1.12, 1.0);
-      put(glass, this.mat(0x3e4a54), 0.95, 0.84);
+      put(glass, windowMaterial(), 1.02, 0.9);
     }
     return windows;
   }
@@ -573,22 +575,42 @@ export class World {
 
   /** 瀬戸内の島影（霞んで重なる） */
   _farIslands() {
-    const r = this.r;
+    const r = seededRandom('far-islands');
     const layers = [
       { z: -1750, color: 0x4d6a72, count: 7 },
       { z: -2300, color: 0x6b8590, count: 6 },
       { z: -2900, color: 0x8399a4, count: 5 },
     ];
-    layers.forEach((L) => {
-      const mat = this.mat(L.color);
-      for (let i = 0; i < L.count; i++) {
-        const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), mat);
-        const sx = 180 + r() * 380;
-        m.scale.set(sx, 60 + r() * 110, 120 + r() * 120);
-        m.position.set(-2400 + (i + r() * 0.7) * (4800 / L.count), SEA_LEVEL - 10, L.z - r() * 200);
-        this.group.add(m);
+    const pos = [], col = [], idx = [], c = new THREE.Color();
+    const NX = 56, NZ = 12;
+    for (const L of layers) for (let i = 0; i < L.count; i++) {
+      const cx = -2400 + (i + r() * 0.7) * (4800 / L.count), cz = L.z - r() * 200;
+      const hw = 210 + r() * 400, hd = 110 + r() * 110, top = Math.min(50 + r() * 62, hw * 0.24);
+      // 峰を3〜5つ：主峰と、低い肩がつらなる稜線
+      const peaks = [[(r() - 0.5) * 0.7, 1, 0.26 + r() * 0.16]];
+      for (let k = 0; k < 2 + Math.floor(r() * 3); k++) peaks.push([(r() - 0.5) * 1.5, 0.3 + r() * 0.4, 0.16 + r() * 0.2]);
+      const ph = [r() * 9, r() * 9, r() * 9, r() * 9], n0 = pos.length / 3;
+      for (let a = 0; a <= NX; a++) for (let b = 0; b <= NZ; b++) {
+        const u = (a / NX) * 2 - 1, v = (b / NZ) * 2 - 1;
+        const env = Math.pow(Math.max(0, 1 - u * u), 0.6);
+        let ridge = 0.16;
+        for (const [pu, ph2, w] of peaks) ridge = Math.max(ridge, 0) + ph2 * Math.exp(-((u - pu) ** 2) / (2 * w * w)) * (1 - ridge * 0.55);
+        // 谷すじ：稜線から岸へ下りる、山ひだ
+        const fold = Math.sin(u * 21 + ph[0]) * 0.5 + Math.sin(u * 43 + ph[1] + v * 2) * 0.3;
+        const side = Math.max(0, 1 - Math.pow(Math.abs(v), 1.35)) * (1 + fold * 0.22 * Math.abs(v));
+        const rough = (Math.sin(u * 61 + ph[2]) + Math.sin(u * 97 + v * 9 + ph[3])) * 0.012;
+        pos.push(cx + u * hw, SEA_LEVEL - 4 + top * env * (ridge * side + rough), cz + (v * (0.75 + 0.25 * Math.sin(u * 5 + ph[0])) + Math.sin(u * 3 + ph[1]) * 0.22) * hd * (0.35 + 0.65 * env));
+        c.set(L.color).multiplyScalar(0.94 + fold * 0.09 + side * 0.06);
+        col.push(c.r, c.g, c.b);
+        if (a < NX && b < NZ) { const n = n0 + a * (NZ + 1) + b; idx.push(n, n + 1, n + NZ + 1, n + 1, n + NZ + 2, n + NZ + 1); }
       }
-    });
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    this.group.add(new THREE.Mesh(geo, surf('forest', { vertexColors: true }, { by: 'xz' })));
   }
 
   update(time, elapsed) {

@@ -2,7 +2,8 @@
 //   'anime'   … トゥーン調の陰影（光の当たる面と陰の面をくっきり分ける）、建物や屋根のふちの輪郭線、
 //               灯りや夕日のブルーム（光のにじみ）、色調補正（少し鮮やかに、陰は青く、光はあたたかく、四隅を少し暗く）
 //   'classic' … 以前の見た目のまま（何も足さない）
-// 切りかえは設定（音量の横）か、URL の ?look=classic / ?look=anime。選んだものはブラウザに覚えておく。
+//   'onomichi' … 尾道さんぽの質感（js/onomichi/）。LOOK_ENABLED を false にすると、選べなくなって、これまでの3つだけに戻る
+// 切りかえは設定（音量の横）か、URL の ?look=onomichi / soft / anime / classic。選んだものはブラウザに覚えておく。
 // トゥーン調の陰影はシェーダーの組み立て前に入れるので、切りかえたあとはページを読みなおして反映する。
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -10,17 +11,21 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { Finish } from './onomichi/sky.js';
+
+/** 尾道さんぽの質感を使えるようにするか（false で旧表示だけに戻る） */
+export const LOOK_ENABLED = true;
 
 // 'soft' を足したときに、覚えておく名前を変えた（前に選んだ絵のままにならず、はじめは 'soft' になる）
-const KEY = 'onomichi-look2';
-export const LOOKS = { soft: 'やわらかい絵', anime: 'アニメの絵', classic: '元の絵' };
-const ORDER = ['soft', 'anime', 'classic'];
+const KEY = LOOK_ENABLED ? 'onomichi-look3' : 'onomichi-look2';
+export const LOOKS = { ...(LOOK_ENABLED ? { onomichi: '尾道さんぽの絵' } : {}), soft: 'やわらかい絵', anime: 'アニメの絵', classic: '元の絵' };
+const ORDER = Object.keys(LOOKS);
 
 function initial() {
   const p = new URLSearchParams(location.search).get('look');
   if (p && LOOKS[p]) return p;
   try { const v = localStorage.getItem(KEY); if (LOOKS[v]) return v; } catch { /* ignore */ }
-  return 'soft';
+  return ORDER[0];
 }
 
 export const look = {
@@ -32,12 +37,38 @@ export const look = {
   },
 };
 
+/** いま尾道さんぽの質感で描いているか（切りかえはページの読みなおしで反映するので、読みこんだときの値で決まる） */
+export const ONOMICHI = look.name === 'onomichi';
+
+/**
+ * 不透明な物を、手前から順に描く。隠れて見えない所の色を計算せずにすむ（見た目は変わらない）。
+ * 町の部品はまとめてあって原点がみな同じなので、three.js の並べかた（原点の奥行き）ではなく、範囲の中心と半径で比べる
+ */
+export function sortNearFirst(renderer) {
+  const c = new THREE.Vector3(), eye = new THREE.Vector3(), key = new WeakMap();
+  let stamp = -1;
+  const near = (o) => {
+    let k = key.get(o);
+    if (!k) key.set(o, k = { f: -1, d: 0 });
+    if (k.f === stamp) return k.d;
+    k.f = stamp;
+    let s = o.isInstancedMesh ? o.boundingSphere : o.geometry.boundingSphere;
+    if (!s) { if (o.isInstancedMesh) o.computeBoundingSphere(); else o.geometry.computeBoundingSphere(); s = o.isInstancedMesh ? o.boundingSphere : o.geometry.boundingSphere; }
+    // すぐそばの大きな物どうしは、中心の近さでも比べる
+    const d = c.copy(s.center).applyMatrix4(o.matrixWorld).distanceTo(eye), r = s.radius * o.matrixWorld.getMaxScaleOnAxis();
+    return (k.d = Math.max(0, d - r) + d * 0.2);
+  };
+  renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || near(a.object) - near(b.object) || a.id - b.id);
+  /** 1コマごとに、目の位置を知らせる */
+  sortNearFirst.from = (camera) => { stamp++; eye.setFromMatrixPosition(camera.matrixWorld); };
+}
+
 /**
  * トゥーン調の陰影：光の当たりぐあい（法線と光の向きの内積）を、なだらかな2段に丸める。
  * three.js の Lambert（町のほとんど）と Standard（猫など）の直接光の計算だけを差しかえる。
  */
 export function applyToonShading() {
-  if (look.name === 'classic') return;
+  if (look.name === 'classic' || ONOMICHI) return;
   // 'anime'：光と陰をくっきり2段に。'soft'：陰から光へ、なだらかに移る（面の角が目立たない）。陰もまっ暗にしない
   const fn = look.name === 'anime' ? `
 float toonStep( float x ) {
@@ -186,6 +217,15 @@ export class Look {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
+    if (ONOMICHI) {
+      // 露出とsRGBへの変換もここで行うので、画質「低」でも必ず通す
+      // 陰影（AO）・にじみ・光の筋：「高」はくっきり、「中」（スマホ）は細かさを半分に、「低」はなし
+      const on = q.post !== false, full = q.ao >= 1;
+      this.finish = new Finish(renderer, full ? {} : { taps: 8, steps: 18, aoDiv: 2 });
+      Object.assign(this.finish, { ao: on, bloom: on, rays: on, msaa: on ? q.msaa : 0 });
+      this.setSize();
+      return;
+    }
     this.enabled = look.name !== 'classic' && q.post !== false;
     if (!this.enabled) return;
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -216,7 +256,8 @@ export class Look {
   }
 
   /** night: 0〜1（夜ほど陰を青く、灯りのにじみを強く） */
-  render(night = 0) {
+  render(night = 0, light = null, elapsed = 0) {
+    if (this.finish) { sortNearFirst.from(this.camera); this.finish.render(this.scene, this.camera, light, elapsed); return; }
     if (!this.enabled) { this.renderer.render(this.scene, this.camera); return; }
     this.ink.material.uniforms.uNight.value = night;
     if (this.bloom) {
@@ -228,6 +269,11 @@ export class Look {
   }
 
   setSize(w, h) {
+    if (this.finish) {
+      const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.finish.size(s.x, s.y);
+      return;
+    }
     if (!this.enabled) return;
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);

@@ -94,7 +94,7 @@ export function geos() {
   return G;
 }
 const MATS = new Map();
-export const mat = (c) => { if (!MATS.has(c)) MATS.set(c, lam(c)); return MATS.get(c); };
+export const mat = (c) => { if (!MATS.has(c)) MATS.set(c, lam(c, { plain: true })); return MATS.get(c); };
 
 /** 人をひとり組み立てる。正面は +Z。足もとが原点 */
 export function buildPerson(kind, r) {
