@@ -2,6 +2,7 @@
 // 道は地形に沿う帯、急な小径は石段と石垣、商店街（本通り）はアーケードと店先、
 // 線路と踏切、電車、千光寺山ロープウェイ、天寧寺の三重塔、艮神社、渡船のりば。
 import * as THREE from 'three';
+import { litMaterial } from './lookMaterials.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, glowTexture, seededRandom, speckle } from './util.js';
 import { quality } from './quality.js';
@@ -887,7 +888,7 @@ export class Town {
 
   /** 道：地面メッシュと同じ高さ（三角形補間）に、細かく分けた帯を少し浮かせて敷く */
   _roads() {
-    const mk = (kind, f) => new THREE.MeshLambertMaterial({ map: this._texture(kind), polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: f * 2 });
+    const mk = (kind, f) => litMaterial({ map: this._texture(kind), polygonOffset: true, polygonOffsetFactor: f, polygonOffsetUnits: f * 2 });
     const mats = { asphalt: mk('asphalt', -1), tile: mk('tile', -2), stone: mk('stone', -3) };
     const batches = { asphalt: new TriBatch(), tile: new TriBatch(), stone: new TriBatch() };
     const white = new THREE.Color(1, 1, 1);
@@ -1092,7 +1093,7 @@ export class Town {
     }
     this.group.add(instancedChunks(parts.base, stone, { detail: 90 }), instancedChunks(parts.post, stone, { detail: 90 }), instancedChunks(parts.cap, stone, { detail: 90 }));
     // 火袋（夜に灯る部分）
-    this.lanternMat = new THREE.MeshLambertMaterial({ color: 0x8f897d, emissive: 0xff8f3a, emissiveIntensity: 0 });
+    this.lanternMat = litMaterial({ color: 0x8f897d, emissive: 0xff8f3a, emissiveIntensity: 0 });
     this.group.add(instancedChunks(parts.box, this.lanternMat, { detail: 90, cast: false }));
     // 足もとをほのかに照らす光の粒（夜だけ見える）
     const geo = new THREE.BufferGeometry();
@@ -1843,7 +1844,7 @@ export class Town {
     if (roofs.length) this.group.add(instancedChunks(roofs, lam(0xffffff), { detail: 80, geo: new THREE.CylinderGeometry(0.2, 0.75, 1, 4, 1, false, Math.PI / 4) }));
     if (fire.length) {
       // 火袋：昼は石の色、夜はほんのり灯る
-      this.sandoFireMat = new THREE.MeshLambertMaterial({ color: 0xb8b2a4, emissive: 0xffa040, emissiveIntensity: 0 });
+      this.sandoFireMat = litMaterial({ color: 0xb8b2a4, emissive: 0xffa040, emissiveIntensity: 0 });
       this.group.add(instancedChunks(fire, this.sandoFireMat, { detail: 80, cast: false }));
     }
     if (rocks.length) this.group.add(instancedChunks(rocks, lam(0xffffff), { geo: new THREE.IcosahedronGeometry(0.6, 1) }));
@@ -2405,7 +2406,7 @@ export class Town {
             signG.add(plate);
             this.group.add(signG);
             const px2 = p.x - nx2 * (hw - 0.3), pz2 = p.z - nz2 * (hw - 0.3), py2 = groundY(px2, pz2);
-            const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.4, 0.32), [lam(0x9a958a), lam(0x9a958a), lam(0x9a958a), lam(0x9a958a), new THREE.MeshLambertMaterial({ map: labelTexture(road.name + '通り', { w: 128, h: 512, size: Math.min(80, 420 / (road.name.length + 2)), bg: '#9a958a', fg: '#2a2622', vertical: true }) }), lam(0x9a958a)]);
+            const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.4, 0.32), [lam(0x9a958a), lam(0x9a958a), lam(0x9a958a), lam(0x9a958a), litMaterial({ map: labelTexture(road.name + '通り', { w: 128, h: 512, size: Math.min(80, 420 / (road.name.length + 2)), bg: '#9a958a', fg: '#2a2622', vertical: true }) }), lam(0x9a958a)]);
             pillar.position.set(px2, py2 + 0.7, pz2);
             pillar.rotation.y = face;
             this.group.add(pillar);
@@ -2426,7 +2427,7 @@ export class Town {
     roof.castShadow = roof.receiveShadow = true;
     this.group.add(roof);
     // 明かり取り：昼は空の光でほんのり白く光る
-    this.skylightMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false, emissive: 0xfffaf0, emissiveIntensity: 0.5 });
+    this.skylightMat = litMaterial({ vertexColors: true, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false, emissive: 0xfffaf0, emissiveIntensity: 0.5 });
     // 上から（坂の上や空き家の窓から）見ると、光らない灰色の波板に見える
     this.skylightMat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vSkyWY;')
@@ -2454,10 +2455,10 @@ export class Town {
     const nightMat = shopGlass(new THREE.MeshBasicMaterial({ vertexColors: true, map: interior.tex, transparent: true, opacity: 0, depthWrite: false }), interior);
     this.group.add(new THREE.Mesh(glassNight.build(), nightMat));
     this.nightMats.push({ mat: nightMat, max: 0.95 });
-    this.signMat = new THREE.MeshLambertMaterial({ map: atlas.tex, emissive: 0xffffff, emissiveMap: atlas.tex, emissiveIntensity: 0.15 });
+    this.signMat = litMaterial({ map: atlas.tex, emissive: 0xffffff, emissiveMap: atlas.tex, emissiveIntensity: 0.15 });
     this.group.add(new THREE.Mesh(signs.build(), this.signMat));
     // 吊り看板・電飾看板：夜は内側から灯る
-    const retroMat = new THREE.MeshLambertMaterial({ map: retro.tex, vertexColors: true, emissive: 0xffffff, emissiveMap: retro.tex, emissiveIntensity: 0.2 });
+    const retroMat = litMaterial({ map: retro.tex, vertexColors: true, emissive: 0xffffff, emissiveMap: retro.tex, emissiveIntensity: 0.2 });
     this.specialSignMats.push(retroMat);
     this.group.add(new THREE.Mesh(retroSigns.build(), retroMat));
     this.arcadeLampMat = new THREE.MeshBasicMaterial({ color: 0xffcf98 });
@@ -2477,7 +2478,7 @@ export class Town {
     const kama = sp.type === 'kamaboko';
     const cafe = sp.type === 'cafe';
     const sweets = sp.type === 'sweets';
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.9), new THREE.MeshLambertMaterial({
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.9), litMaterial({
       map: labelTexture(sp.name, { w: 640, h: 160, size: 84, bg: ramen ? '#7a1e18' : kama ? '#f6f2ea' : cafe ? '#2a1c14' : sweets ? '#2e3a44' : '#f4ead2', fg: ramen ? '#fbeedc' : kama ? '#1e3a5e' : cafe ? '#e8d2a8' : sweets ? '#f4e6c8' : '#5a3a1a' }),
       emissive: 0xffffff, emissiveIntensity: 0.2,
     }));
@@ -2488,12 +2489,12 @@ export class Town {
     if (ramen) {
       // 赤いのれん（3枚）
       const tex = labelTexture('ら ー め ん', { w: 512, h: 128, size: 72, bg: '#a82a22', fg: '#fff4e4' });
-      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.75), new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
+      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.75), litMaterial({ map: tex, side: THREE.DoubleSide }));
       noren.position.set(0, 2.15, 0.25);
       g.add(noren);
       // 赤ちょうちん
       for (const x of [-1.9, 1.9]) {
-        const lan = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), new THREE.MeshLambertMaterial({ color: 0xd8402e, emissive: 0xff5a30, emissiveIntensity: 0.3 }));
+        const lan = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), litMaterial({ color: 0xd8402e, emissive: 0xff5a30, emissiveIntensity: 0.3 }));
         lan.scale.y = 1.3;
         lan.position.set(x, 2.5, 0.35);
         this.specialSignMats.push(lan.material);
@@ -2508,16 +2509,16 @@ export class Town {
       wall.position.set(0, 2.05, 0.06);
       g.add(tile, wall);
       for (const x of [-2.75, 2.75]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3, 0.2), lam(0x4a3324)); post.position.set(x, 1.5, 0.2); g.add(post); }
-      const door = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.1), new THREE.MeshLambertMaterial({ color: 0x5a4030, emissive: 0xffb060, emissiveIntensity: 0.3 }));
+      const door = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.1), litMaterial({ color: 0x5a4030, emissive: 0xffb060, emissiveIntensity: 0.3 }));
       door.position.set(0, 1.05, 0.15);
       this.specialSignMats.push(door.material);
       g.add(door);
-      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.85), new THREE.MeshLambertMaterial({ map: labelTexture('ゆ', { w: 256, h: 96, size: 80, bg: '#24406a', fg: '#f6f2ea' }), side: THREE.DoubleSide }));
+      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.85), litMaterial({ map: labelTexture('ゆ', { w: 256, h: 96, size: 80, bg: '#24406a', fg: '#f6f2ea' }), side: THREE.DoubleSide }));
       noren.position.set(0, 1.75, 0.3);
       g.add(noren);
       // 唐破風：前へ張り出した、まんなかが盛りあがる屋根（瓦は銀ねず）
       const roofM = lam(0x4e545c);
-      const arch = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 1.4, 16, 1, true, -Math.PI / 2, Math.PI), new THREE.MeshLambertMaterial({ color: 0x4e545c, side: THREE.DoubleSide }));
+      const arch = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 1.4, 16, 1, true, -Math.PI / 2, Math.PI), litMaterial({ color: 0x4e545c, side: THREE.DoubleSide }));
       arch.rotation.x = -Math.PI / 2;
       arch.scale.set(1, 1, 0.42);   // 低くそらせる
       arch.position.set(0, 2.95, 0.6);
@@ -2534,14 +2535,14 @@ export class Town {
       door.position.set(1.4, 1.1, 0.12);
       g.add(door);
       const winTex = shopWindowTexture('cafe', 3.3 / 1.75);
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(3.3, 1.75), new THREE.MeshLambertMaterial({ map: winTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.3 }));
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(3.3, 1.75), litMaterial({ map: winTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.3 }));
       win.position.set(-0.95, 1.55, 0.13);
       // 窓の下の腰板と、木の壁。扉のガラスと取っ手、立て看板
       const wood = new THREE.Mesh(new THREE.BoxGeometry(5.3, 2.75, 0.1), lam(0x5a3a28));
       wood.position.set(0, 1.35, 0.04);
       g.add(wood);
       for (let k = 0; k < 7; k++) { const pl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.5, 0.05), lam(k % 2 ? 0x6a4632 : 0x63402c)); pl.position.set(-2.35 + k * 0.47, 0.36, 0.12); g.add(pl); }
-      const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.15), new THREE.MeshLambertMaterial({ color: 0xc89a64, emissive: 0xffb060, emissiveIntensity: 0.3 }));
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.15), litMaterial({ color: 0xc89a64, emissive: 0xffb060, emissiveIntensity: 0.3 }));
       pane.position.set(1.4, 1.4, 0.176);
       this.specialSignMats.push(pane.material);
       g.add(pane);
@@ -2550,7 +2551,7 @@ export class Town {
       knob.position.set(1.0, 1.02, 0.2);
       g.add(knob);
       const menuTex = labelTexture('本日の珈琲', { w: 160, h: 256, size: 38, vertical: true, bg: '#26332c', fg: '#f0ead8' });
-      const menu = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.05), new THREE.MeshLambertMaterial({ map: menuTex }));
+      const menu = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.05), litMaterial({ map: menuTex }));
       menu.position.set(2.2, 0.42, 0.55);
       menu.rotation.x = -0.18;
       g.add(menu);
@@ -2565,7 +2566,7 @@ export class Town {
       const caseBox = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 0.6), lam(0xf4efe6));
       caseBox.position.set(-0.8, 0.45, 0.35);
       g.add(caseBox);
-      const jarMat = new THREE.MeshLambertMaterial({ color: 0xf2d58a }), lid = lam(0x6a3f22), band = lam(0xc8302a);
+      const jarMat = litMaterial({ color: 0xf2d58a }), lid = lam(0x6a3f22), band = lam(0xc8302a);
       for (let k = 0; k < 8; k++) {
         const x = -1.85 + (k % 4) * 0.7, z = 0.25 + Math.floor(k / 4) * 0.22;
         const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.15, 10), jarMat);
@@ -2577,7 +2578,7 @@ export class Town {
         g.add(jar, l, b);
       }
       const pudTex = shopWindowTexture('pudding', 1.6 / 1.9);
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.9), new THREE.MeshLambertMaterial({ map: pudTex, emissive: 0xffffff, emissiveMap: pudTex, emissiveIntensity: 0.3 }));
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.9), litMaterial({ map: pudTex, emissive: 0xffffff, emissiveMap: pudTex, emissiveIntensity: 0.3 }));
       win.position.set(1.5, 1.15, 0.13);
       this.specialSignMats.push(win.material);
       g.add(win);
@@ -2588,7 +2589,7 @@ export class Town {
     } else if (kama) {
       // 紺ののれんと、紅白のかまぼこが並ぶショーケース
       const tex = labelTexture('か ま ぼ こ', { w: 512, h: 128, size: 72, bg: '#1e3a5e', fg: '#f6f2ea' });
-      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.75), new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
+      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.75), litMaterial({ map: tex, side: THREE.DoubleSide }));
       noren.position.set(0, 2.15, 0.25);
       g.add(noren);
       const caseBox = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.95, 0.6), lam(0xe8e4dc));
@@ -2678,7 +2679,7 @@ export class Town {
       }
       // ガラス戸とショーケース
       const glassTex = shopWindowTexture(sweets ? 'pudding' : 'bread', 2.8 / 1.5);
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.5), new THREE.MeshLambertMaterial({ map: glassTex, emissive: 0xffffff, emissiveMap: glassTex, emissiveIntensity: 0 }));
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.5), litMaterial({ map: glassTex, emissive: 0xffffff, emissiveMap: glassTex, emissiveIntensity: 0 }));
       glass.position.set(0.5, 1.38, 2.065);
       this.specialSignMats.push(glass.material);
       g.add(glass);
@@ -2687,7 +2688,7 @@ export class Town {
       g.add(shelf);
       if (sweets) {
         // 小さな瓶のプリン（茶色のふた、赤い帯）
-        const glassMat = new THREE.MeshLambertMaterial({ color: 0xf2d58a }), lid = lam(0x6a3f22), band = lam(0xc8302a);
+        const glassMat = litMaterial({ color: 0xf2d58a }), lid = lam(0x6a3f22), band = lam(0xc8302a);
         for (let k = 0; k < 6; k++) {
           const x = -1.95 + (k % 3) * 0.25, z = 2.15 + Math.floor(k / 3) * 0.2;
           const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.13, 10), glassMat);
@@ -2709,7 +2710,7 @@ export class Town {
       }
       // 看板
       const tex = labelTexture(sh.name, { w: 640, h: 160, size: 76, bg: sweets ? '#2e3a44' : '#f4ead2', fg: sweets ? '#f4e6c8' : '#5a3a1a' });
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.85), new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 }));
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.85), litMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 }));
       sign.position.set(0, H - 0.35, 2.02);
       this.specialSignMats.push(sign.material);
       g.add(sign);
@@ -2790,7 +2791,7 @@ export class Town {
       const body = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.83, 0.75), lam(VENDING_COLORS[placed.length % VENDING_COLORS.length]));
       body.position.y = 0.915;
       body.castShadow = true;
-      const front = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 1.6), new THREE.MeshLambertMaterial({ map: panel, emissive: 0xffffff, emissiveMap: panel, emissiveIntensity: 0.25 }));
+      const front = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 1.6), litMaterial({ map: panel, emissive: 0xffffff, emissiveMap: panel, emissiveIntensity: 0.25 }));
       front.position.set(0, 0.95, 0.38);
       this.vendingMats.push(front.material);
       // 低いほうの足もとが浮かないよう、コンクリートの台
@@ -2867,7 +2868,7 @@ export class Town {
       box: lam(0xffffff, { map: tiger(1, 1) }),
       arm: lam(0xffffff, { map: tiger(10, 0.25) }),
       speaker: lam(0x9a9ea2),
-      plate: new THREE.MeshLambertMaterial({ map: labelTexture('とまれみよ', { w: 256, h: 64, size: 40, bg: '#f4f2ec', fg: '#c8202a' }), side: THREE.DoubleSide }),
+      plate: litMaterial({ map: labelTexture('とまれみよ', { w: 256, h: 64, size: 40, bg: '#f4f2ec', fg: '#c8202a' }), side: THREE.DoubleSide }),
     };
     const G = {
       poleLow: new THREE.CylinderGeometry(0.075, 0.075, 2.0, 10),
@@ -2918,7 +2919,7 @@ export class Town {
         post.add(plate);
         // 赤い灯：左右ひと組を、表と裏に。左右が交互に点滅する
         for (const lx of [-0.34, 0.34]) {
-          const lensMat = new THREE.MeshLambertMaterial({ color: 0x5a1410, emissive: 0xff2a18, emissiveIntensity: 0 });
+          const lensMat = litMaterial({ color: 0x5a1410, emissive: 0xff2a18, emissiveIntensity: 0 });
           for (const face of [1, -1]) {
             const back = new THREE.Mesh(G.back, M.black);
             back.position.set(lx, 2.6, face * 0.06);
@@ -3217,14 +3218,14 @@ export class Town {
       items.push({ x: ex - 0.9, y: by + 2.75, z: ez, sx: 1.9, sy: 0.14, sz: 3.6, color: '#7a2a22' });
       for (const dz of [-1.6, 1.6]) items.push({ x: ex - 1.75, y: by + 1.35, z: ez + dz, sx: 0.1, sy: 2.7, sz: 0.1, color: '#5a5f62' });
       this.group.add(instancedChunks(items, lam(0xffffff), { detail: 80 }));
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.3), new THREE.MeshLambertMaterial({ color: 0x3a4a52, emissive: 0xffd8a8, emissiveIntensity: 0.25 }));
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.3), litMaterial({ color: 0x3a4a52, emissive: 0xffd8a8, emissiveIntensity: 0.25 }));
       glass.position.set(ex - 0.06, by + 1.2, ez);
       glass.rotation.y = -Math.PI / 2;
       this.specialSignMats.push(glass.material);
       const tk = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.36), new THREE.MeshBasicMaterial({ map: labelTexture('きっぷうりば', { w: 512, h: 112, size: 64, bg: '#f4efe4', fg: '#7a2a22' }) }));
       tk.position.set(ex - 0.08, by + 2.5, ez);
       tk.rotation.y = -Math.PI / 2;
-      const board = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.5), new THREE.MeshLambertMaterial({ map: canvasTexture(192, 240, (g, w, h) => {
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.5), litMaterial({ map: canvasTexture(192, 240, (g, w, h) => {
         g.fillStyle = '#f2ede2'; g.fillRect(0, 0, w, h);
         g.fillStyle = '#7a2a22'; g.fillRect(0, 0, w, 40);
         g.fillStyle = '#f6ead8'; g.font = '600 26px "Shippori Mincho", serif'; g.textAlign = 'center'; g.fillText('運行時刻', w / 2, 29);
@@ -3396,7 +3397,7 @@ export class Town {
     }
     // ガラスの手すりと、上の手すり（木）
     for (const z of [-W / 2 + 0.05, W / 2 - 0.05]) {
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(L, 1.0), new THREE.MeshLambertMaterial({ color: 0xe4eef2, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(L, 1.0), litMaterial({ color: 0xe4eef2, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
       glass.position.set(0, top - gy + 0.65, z);
       const rail = new THREE.Mesh(new THREE.BoxGeometry(L, 0.08, 0.14), dark);
       rail.position.set(0, top - gy + 1.17, z);
@@ -3409,7 +3410,7 @@ export class Town {
     }
     // 端の手すり（斜路のある側は空ける）
     {
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(W, 1.0), new THREE.MeshLambertMaterial({ color: 0xe4eef2, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(W, 1.0), litMaterial({ color: 0xe4eef2, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
       glass.rotation.y = Math.PI / 2;
       glass.position.set(L / 2, top - gy + 0.65, 0);
       g.add(glass);
@@ -3496,7 +3497,7 @@ export class Town {
     const granite = lam(0xb0aa9e);
     const hasBuilding = (x, z) => DATA.buildings.some((b) => { let bx = 0, bz = 0; const n = b.p.length / 2; for (let k = 0; k < b.p.length; k += 2) { bx += b.p[k]; bz += b.p[k + 1]; } return Math.hypot(bx / n - x, bz / n - z) < 18; });
     const signTex = labelTexture('古寺めぐり', { w: 128, h: 512, size: 92, bg: '#a8a296', fg: '#3a3430', vertical: true });
-    const signMat = new THREE.MeshLambertMaterial({ map: signTex });
+    const signMat = litMaterial({ map: signTex });
     KOJI.forEach((t, i) => {
       // 石標（寺の名）：お参りの場所の道ばた
       const n = nearestRoad(t.stand.x, t.stand.z);
@@ -3509,7 +3510,7 @@ export class Town {
       }
       const sy = groundY(sx, sz);
       const tex = labelTexture(t.name, { w: 128, h: 512, size: Math.min(100, 440 / t.name.length), bg: '#b0aa9e', fg: '#2e2a26', vertical: true });
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.8, 0.42), [granite, granite, granite, granite, new THREE.MeshLambertMaterial({ map: tex }), new THREE.MeshLambertMaterial({ map: tex })]);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.8, 0.42), [granite, granite, granite, granite, litMaterial({ map: tex }), litMaterial({ map: tex })]);
       pillar.position.set(sx, sy + 0.9, sz);
       pillar.rotation.y = Math.atan2(t.stand.x - sx, t.stand.z - sz);   // 文字の面を道へ
       pillar.castShadow = true;
@@ -3636,7 +3637,7 @@ export class Town {
         rocks.push({ x, y: y + size * 0.45, z, sx: size * 1.2, sy: size * 1.1, sz: size * 0.8, ry: Math.atan2(p.x - x, p.z - z), rx: (r() - 0.5) * 0.2, color: ['#9a958a', '#8e897e', '#a29d92'][Math.floor(r() * 3)] });
         // 刻んだ文字の板（道に向けて）
         const tex = labelTexture(names[ni], { w: 128, h: 384, size: Math.min(84, 330 / names[ni].length), bg: '#8a857a', fg: '#2e2a26', vertical: true });
-        const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 1.0), new THREE.MeshLambertMaterial({ map: tex }));
+        const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 1.0), litMaterial({ map: tex }));
         const face = Math.atan2(p.x - x, p.z - z);
         plate.position.set(x + Math.sin(face) * size * 0.42, y + size * 0.55, z + Math.cos(face) * size * 0.42);
         plate.rotation.y = face;
@@ -3853,7 +3854,7 @@ export class Town {
         if (inBuilding(a0.mx + nx * 2, a0.mz + nz * 2)) { nx = -nx; nz = -nz; }   // 外向き（海側）
         const y = groundY(a0.mx + nx * 2, a0.mz + nz * 2);
         const tex = labelTexture('ONOMICHI U2', { w: 1024, h: 192, size: 120, bg: 'rgba(0,0,0,0)', fg: '#f2efe8' });
-        const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.7), new THREE.MeshLambertMaterial({ map: tex, transparent: true, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 }));
+        const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.7), litMaterial({ map: tex, transparent: true, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 }));
         sign.position.set(a0.mx + nx * 0.08, y + 6.5, a0.mz + nz * 0.08);
         sign.rotation.y = Math.atan2(nx, nz);
         this.specialSignMats.push(sign.material);
@@ -3863,7 +3864,7 @@ export class Town {
         // 木のデッキ
         items.push({ x: a0.mx + nx * 3, y: y + 0.12, z: a0.mz + nz * 3, sx: dl, sy: 0.24, sz: 5, ry: -ang, color: '#8a6a48' });
         // 大きなガラスの開口（夜は灯る）
-        const glassMat = new THREE.MeshLambertMaterial({ color: 0x6a7a84, emissive: 0xffc888, emissiveIntensity: 0.2 });
+        const glassMat = litMaterial({ color: 0x6a7a84, emissive: 0xffc888, emissiveIntensity: 0.2 });
         this.specialSignMats.push(glassMat);
         const u2Glass = [];
         for (let u = -dl / 2 + 3; u < dl / 2 - 2; u += 6) {
@@ -3914,7 +3915,7 @@ export class Town {
       const g = new THREE.Group();
       const body = new THREE.Mesh(new THREE.BoxGeometry(10, 7, 9), lam(0xe8e6e0));
       body.position.set(0, 3.5, 0);
-      const band = new THREE.Mesh(new THREE.BoxGeometry(10.05, 1.6, 9.05), new THREE.MeshLambertMaterial({ color: 0x6a7a84, emissive: 0xffd8a8, emissiveIntensity: 0.2 }));
+      const band = new THREE.Mesh(new THREE.BoxGeometry(10.05, 1.6, 9.05), litMaterial({ color: 0x6a7a84, emissive: 0xffd8a8, emissiveIntensity: 0.2 }));
       band.position.set(0, 4.6, 0);
       this.specialSignMats.push(band.material);
       const wheel = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.4, 20), lam(0x50565c));
@@ -4134,7 +4135,7 @@ export class Town {
     const face = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);   // 地図の輪郭にそろえて90°刻みに
     const along = Math.abs(Math.sin(face)) > 0.5 ? d : w, deep = Math.abs(Math.sin(face)) > 0.5 ? w : d;
     const g = new THREE.Group();
-    const concrete = lam(0xbdbab2), concDark = lam(0xa8a59e), glass = new THREE.MeshLambertMaterial({ color: 0x7f98a4, emissive: 0xffd8a0, emissiveIntensity: 0 });
+    const concrete = lam(0xbdbab2), concDark = lam(0xa8a59e), glass = litMaterial({ color: 0x7f98a4, emissive: 0xffd8a0, emissiveIntensity: 0 });
     const wood = lam(0x9a7448), dark = lam(0x3a3836);
     const H = 7.5;
     const base = new THREE.Mesh(new THREE.BoxGeometry(along, 1.2, deep), concDark);
@@ -4171,7 +4172,7 @@ export class Town {
     }
     // 館名
     const tex = labelTexture('尾道市立美術館', { w: 1024, h: 160, size: 92, bg: '#bdbab2', fg: '#3a3836' });
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.0), new THREE.MeshLambertMaterial({ map: tex }));
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.0), litMaterial({ map: tex }));
     sign.position.set(along * 0.35, H - 3.2, deep * 0.47 + 0.02);
     g.add(sign);
     g.remove(sign);
@@ -4304,7 +4305,7 @@ export class Town {
       model.traverse((o) => { if (o.isMesh && o.material.name === 'sign') sign = o; });
       const box = new THREE.Box3();
       if (sign) box.setFromObject(sign); else box.set(new THREE.Vector3(-4, 4.2, 12), new THREE.Vector3(4, 5.2, 12.1));
-      const label = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ map: labelTexture('尾道駅', { w: 512, h: 128, size: 76, bg: '#2a2c30', fg: '#f4efe4' }), emissive: 0xffffff, emissiveIntensity: 0.2 }));
+      const label = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), litMaterial({ map: labelTexture('尾道駅', { w: 512, h: 128, size: 76, bg: '#2a2c30', fg: '#f4efe4' }), emissive: 0xffffff, emissiveIntensity: 0.2 }));
       label.material.emissiveMap = label.material.map;
       this.specialSignMats.push(label.material);
       const size = box.getSize(new THREE.Vector3());
@@ -4666,7 +4667,7 @@ export class Town {
       }
     });
     this.group.add(instancedChunks(poles, lam(0xffffff), { detail: 120, receive: false, geo: new THREE.CylinderGeometry(0.5, 0.6, 1, 6) }));
-    this.globeMat = new THREE.MeshLambertMaterial({ color: 0xf4ead6, emissive: 0xffa040, emissiveIntensity: 0 });
+    this.globeMat = litMaterial({ color: 0xf4ead6, emissive: 0xffa040, emissiveIntensity: 0 });
     this.group.add(instancedChunks(globes, this.globeMat, { cast: false, receive: false, geo: new THREE.SphereGeometry(0.5, 12, 10) }));
   }
 
@@ -4683,7 +4684,7 @@ export class Town {
       { base: '#f4f0e8', patch: '#6a6660', stripe: null, ear: '#6a6660' },                     // 白ぶち
       { base: '#f4f0e8', patch: '#d8843e', patch2: '#2e2925', stripe: null, ear: '#d8843e' },  // 三毛
     ];
-    const mats = coats.map((c) => new THREE.MeshLambertMaterial({ map: canvasTexture(256, 128, (g, w, h) => {
+    const mats = coats.map((c) => litMaterial({ map: canvasTexture(256, 128, (g, w, h) => {
       g.fillStyle = c.base; g.fillRect(0, 0, w, h);
       const cx = w * 0.25, cy = h * 0.52;
       if (c.patch) { g.fillStyle = c.patch; g.beginPath(); g.ellipse(cx + 70, cy - 20, 50, 34, 0.3, 0, Math.PI * 2); g.fill(); g.beginPath(); g.ellipse(cx - 18, cy - 26, 20, 14, 0, 0, Math.PI * 2); g.fill(); }
@@ -4780,7 +4781,7 @@ export class Town {
       const hw = n ? n.seg.half : 1;
       const x = low[0] - Math.sin(ang) * (hw + 0.6), z = low[1] + Math.cos(ang) * (hw + 0.6), y = groundY(x, z);
       const tex = labelTexture('猫の細道', { w: 128, h: 448, size: 96, bg: '#6a4a32', fg: '#f4ead8', vertical: true });
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.9, 0.12), new THREE.MeshLambertMaterial({ map: tex }));
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.9, 0.12), litMaterial({ map: tex }));
       post.position.set(x, y + 0.95, z);
       post.rotation.y = Math.atan2(low[0] - x, low[1] - z) + Math.PI / 2;
       post.castShadow = true;
@@ -5034,7 +5035,7 @@ export class Town {
     // カウンターに並ぶ、色のちがうみかんジュースの瓶（黄色っぽいものから、濃い橙まで）
     const tones = [0xf4c430, 0xf2a01e, 0xee8a18, 0xe8741a, 0xf0b040, 0xd9661a];
     tones.forEach((c, i) => {
-      const b = add(new THREE.CylinderGeometry(0.07, 0.08, 0.3, 10), new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.12 }), -1.3 + i * 0.32, 1.21, 1.08);
+      const b = add(new THREE.CylinderGeometry(0.07, 0.08, 0.3, 10), litMaterial({ color: c, emissive: c, emissiveIntensity: 0.12 }), -1.3 + i * 0.32, 1.21, 1.08);
       add(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 8), cream, b.position.x, 1.39, 1.08);
     });
     // みかんを盛ったかご
@@ -5043,12 +5044,12 @@ export class Town {
     add(new THREE.CylinderGeometry(0.32, 0.26, 0.12, 12), wood, 0.95, 1.1, 1.04);
     // 看板
     const tex = labelTexture('みかんジュース', { w: 640, h: 160, size: 70, bg: '#e8822a', fg: '#fff8e8' });
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 0.75), new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 }));
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 0.75), litMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 }));
     sign.position.set(0, 2.35, 1.0);
     this.specialSignMats.push(sign.material);
     g.add(sign);
     const menu = labelTexture('あまい ← → すっぱい', { w: 512, h: 128, size: 52, bg: '#2e2a26', fg: '#f6eedc' });
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.4), new THREE.MeshLambertMaterial({ map: menu }));
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.4), litMaterial({ map: menu }));
     board.position.set(0, 1.75, 0.91);
     g.add(board);
     this.group.add(g);
@@ -5192,7 +5193,7 @@ export class Town {
         }
       }
     }
-    const frameM = lam(0x6a7a80), roofM = lam(0xe8e8e4), glassM = new THREE.MeshLambertMaterial({ color: 0xc8dce4, transparent: true, opacity: 0.35 }), benchM = lam(0x8a6a4a);
+    const frameM = lam(0x6a7a80), roofM = lam(0xe8e8e4), glassM = litMaterial({ color: 0xc8dce4, transparent: true, opacity: 0.35 }), benchM = lam(0x8a6a4a);
     for (const sp of stops) {
       const g = new THREE.Group();
       g.position.set(sp.x, groundY(sp.x, sp.z), sp.z);
@@ -5207,7 +5208,7 @@ export class Town {
       // のりばの標識（丸い板に番号）
       const sign = labelTexture(`${sp.n}番のりば`, { w: 256, h: 96, size: 48, bg: '#2a6aa8', fg: '#ffffff' });
       box(0.06, 2.6, 0.06, frameM, 2.4, 1.3, 0.6);
-      for (const flip of [0, Math.PI]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.3), new THREE.MeshLambertMaterial({ map: sign })); m.position.set(2.4, 2.5, 0.6); m.rotation.y = flip + Math.PI / 2; m.translateZ(0.035); g.add(m); }
+      for (const flip of [0, Math.PI]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.3), litMaterial({ map: sign })); m.position.set(2.4, 2.5, 0.6); m.rotation.y = flip + Math.PI / 2; m.translateZ(0.035); g.add(m); }
       this.group.add(g);
       addSolid(sp.x, sp.z, 4.2, 1.2, -sp.ang);
     }
@@ -5234,7 +5235,7 @@ export class Town {
         c.lineWidth = 4; c.beginPath(); c.moveTo(64, 64); c.lineTo(94, 72); c.stroke();
       });
       for (const flip of [0, Math.PI]) {
-        const m = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), new THREE.MeshLambertMaterial({ map: face }));
+        const m = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), litMaterial({ map: face }));
         m.position.y = 3.75;
         m.rotation.y = flip;
         m.translateZ(0.06);
@@ -5540,7 +5541,7 @@ export class Town {
       // つないだ舟は、うねりに合わせて、ゆっくり上下にゆれる（場所ごとに少しずつずれて、舟がかたむく）
       this.bobTime = { value: 0 };
       const bobbing = () => {
-        const m = new THREE.MeshLambertMaterial({ color: 0xffffff });
+        const m = litMaterial({ color: 0xffffff });
         m.onBeforeCompile = (sh) => {
           sh.uniforms.uBob = this.bobTime;
           sh.vertexShader = 'uniform float uBob;\n' + sh.vertexShader.replace('#include <project_vertex>', `
@@ -5604,7 +5605,7 @@ export class Town {
       }
     }
     if (marks.length) {
-      const mat = new THREE.MeshLambertMaterial({ map: tomare, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+      const mat = litMaterial({ map: tomare, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
       for (const m of marks) {
         const mesh = new THREE.Mesh(new THREE.PlaneGeometry(m.w, m.w * 0.36), mat);
         mesh.rotation.set(-Math.PI / 2, 0, -m.ang - Math.PI / 2);
@@ -5663,7 +5664,7 @@ export class Town {
           for (const sd of [-1, 1]) boxes.push({ x: p.x + nx * sd * (hw + 0.6), y: y0 + 3.2, z: p.z + nz * sd * (hw + 0.6), sx: 0.22, sy: 6.4, sz: 0.22, color: '#8a8e90' });
           boxes.push({ x: p.x, y: y0 + 6.3, z: p.z, sx: 0.14, sy: 0.14, sz: road.width + 1.4, ry: -p.angle + Math.PI / 2 + Math.PI / 2, color: '#8a8e90' });
           for (const flip of [0, Math.PI]) {
-            const panel = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.15), new THREE.MeshLambertMaterial({ map: signTex }));
+            const panel = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.15), litMaterial({ map: signTex }));
             panel.position.set(p.x, y0 + 5.5, p.z);
             panel.rotation.y = -p.angle + Math.PI / 2 + flip;
             panel.translateZ(0.06);
@@ -5905,7 +5906,7 @@ export class Town {
     const gateMat = lam(0xb8b4aa);
     for (const sd of [-1, 1]) { const p = W(gateA + 0.2, sd * 3.2); box.push({ x: p.x, y: Y + 0.9, z: p.z, sx: 0.6, sy: 1.8, sz: 0.6, color: '#a8a296' }); }
     void gateMat;
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 1.3), new THREE.MeshLambertMaterial({ map: canvasTexture(64, 200, (g, w, h) => {
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 1.3), litMaterial({ map: canvasTexture(64, 200, (g, w, h) => {
       g.fillStyle = '#e8e0cc'; g.fillRect(0, 0, w, h); g.strokeStyle = '#6a5a44'; g.lineWidth = 3; g.strokeRect(2, 2, w - 4, h - 4);
       g.fillStyle = '#2a2420'; g.font = '600 22px "Shippori Mincho", serif'; g.textAlign = 'center';
       [...'尾道市立土堂小学校'].forEach((c, i) => g.fillText(c, w / 2, 24 + i * 20.5));
@@ -5998,7 +5999,7 @@ export class Town {
     const nets = [...frame.filter((f) => f.net), ...fence, ...dark];
     const solid = [...frame.filter((f) => !f.net), ...box, ...dark.filter(() => false)];
     if (solid.length) this.group.add(instancedChunks(solid, lam(0xffffff), { detail: 200 }));
-    if (nets.length) this.group.add(instancedChunks(nets, new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }), { detail: 160, cast: false }));
+    if (nets.length) this.group.add(instancedChunks(nets, litMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }), { detail: 160, cast: false }));
     if (trunks.length) {
       this.group.add(instancedChunks(trunks, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
@@ -6014,7 +6015,7 @@ export class Town {
         c.lineWidth = 6; c.beginPath(); c.moveTo(64, 64); c.lineTo(64, 30); c.stroke();
         c.lineWidth = 4; c.beginPath(); c.moveTo(64, 64); c.lineTo(92, 78); c.stroke();
       });
-      const m = new THREE.Mesh(new THREE.CircleGeometry(0.75, 28), new THREE.MeshLambertMaterial({ map: face }));
+      const m = new THREE.Mesh(new THREE.CircleGeometry(0.75, 28), litMaterial({ map: face }));
       m.position.z = 0.03;
       const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.82, 0.08, 28), lam(0x2a2e30));
       rim.rotation.x = Math.PI / 2;
@@ -6118,7 +6119,7 @@ export class Town {
    */
   _sculptures() {
     const r = seededRandom('sculpture');
-    const bronze = lam(0x5a5a3e), steel = new THREE.MeshLambertMaterial({ color: 0xd8dde0, emissive: 0x202428 }), granite = lam(0xa49e92), plinthM = lam(0xbab4a8), brass = lam(0xb8984a);
+    const bronze = lam(0x5a5a3e), steel = litMaterial({ color: 0xd8dde0, emissive: 0x202428 }), granite = lam(0xa49e92), plinthM = lam(0xbab4a8), brass = lam(0xb8984a);
     const spots = [];
     for (const line of COAST) {
       for (const p of samplePath(line, 4)) {
@@ -6151,7 +6152,7 @@ export class Town {
         add(new THREE.SphereGeometry(0.28, 12, 10), granite, 0, 3.35, 0);
       } else if (kind === 3) {
         // 帆のかたち（ブロンズの曲面）
-        const sail = add(new THREE.CylinderGeometry(1.4, 1.4, 2.6, 16, 1, true, 0, Math.PI * 0.6), new THREE.MeshLambertMaterial({ color: 0x6a6448, side: THREE.DoubleSide }), 0, 2.4, -1.0);
+        const sail = add(new THREE.CylinderGeometry(1.4, 1.4, 2.6, 16, 1, true, 0, Math.PI * 0.6), litMaterial({ color: 0x6a6448, side: THREE.DoubleSide }), 0, 2.4, -1.0);
         sail.rotation.z = 0.12;
         add(new THREE.CylinderGeometry(0.05, 0.05, 3.2, 6), bronze, 0, 2.6, 0.38);
       } else {
@@ -6175,7 +6176,7 @@ export class Town {
       make(i % 5, g);
       // 銘板（題名）
       const tex = labelTexture(names[i % names.length], { w: 256, h: 96, size: 46, bg: '#b8984a', fg: '#3a2a18' });
-      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.22), new THREE.MeshLambertMaterial({ map: tex }));
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.22), litMaterial({ map: tex }));
       plate.position.set(0, 0.7, -0.76);
       plate.rotation.y = Math.PI;
       g.add(plate);
@@ -6209,7 +6210,7 @@ export class Town {
       fig.position.set(-0.15, 0.5, 0);
       g.add(fig);
       const tex = labelTexture('林芙美子', { w: 256, h: 96, size: 52, bg: '#a49e92', fg: '#2e2a26' });
-      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.26), new THREE.MeshLambertMaterial({ map: tex }));
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.26), litMaterial({ map: tex }));
       plate.position.set(0, 0.26, 0.61);
       g.add(plate);
       g.position.set(px, y, pz);
@@ -6297,7 +6298,7 @@ export class Town {
     const face = view + Math.atan2(Math.sin(toC - view), Math.cos(toC - view)) * 0.8;
     g.rotation.y = face;
     const granite = lam(0xa8a296), dark = lam(0x8e887c);
-    const bronze = new THREE.MeshLambertMaterial({ color: 0x4e5640, emissive: 0x10140c });
+    const bronze = litMaterial({ color: 0x4e5640, emissive: 0x10140c });
     const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, sc) => {
       const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
       if (sc) m.scale.set(...sc);
@@ -6328,7 +6329,7 @@ export class Town {
     add(new THREE.SphereGeometry(0.06, 8, 6), bronze, -0.2, top + 0.55, 0.36);
     // 銘板
     const tex = labelTexture('田能村竹田之像', { w: 512, h: 96, size: 56, bg: '#8e887c', fg: '#2a2622' });
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.22), new THREE.MeshLambertMaterial({ map: tex }));
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.22), litMaterial({ map: tex }));
     plate.position.set(0, 0.95, 0.705);
     g.add(plate);
     this.group.add(g);
@@ -6351,7 +6352,7 @@ export class Town {
       c.fillText('江戸時代後期の文人画家', w / 2, 165);
       c.fillText('豊後（いまの大分県）竹田の生まれ', w / 2, 225);
     });
-    const bface = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.72), new THREE.MeshLambertMaterial({ map: btex }));
+    const bface = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.72), litMaterial({ map: btex }));
     bface.position.set(0, 1.25, 0.05);
     const back = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.8, 0.06), lam(0x3a2e26));
     back.position.set(0, 1.25, 0);
@@ -6393,7 +6394,7 @@ export class Town {
     const W = 8, D = 6;
     // 石垣の基礎（谷側は高く）
     const baseH = floor - low + 0.3;
-    add(new THREE.BoxGeometry(W + 1, baseH, D + 1), new THREE.MeshLambertMaterial({ color: 0xc4beb2, map: this._texture('wall') }), 0, floor - baseH / 2, 0);
+    add(new THREE.BoxGeometry(W + 1, baseH, D + 1), litMaterial({ color: 0xc4beb2, map: this._texture('wall') }), 0, floor - baseH / 2, 0);
     // 一階：焦げ茶の板壁、上は白い漆喰
     add(new THREE.BoxGeometry(W, 2.8, D), 0x4e3828, 0, floor + 1.4, 0);
     add(new THREE.BoxGeometry(W + 0.02, 0.7, D + 0.02), 0xece6da, 0, floor + 2.45, 0);
@@ -6401,7 +6402,7 @@ export class Town {
     // 二階：少し小さく、海側はガラス戸と縁側の手すり
     add(new THREE.BoxGeometry(W - 1.2, 2.5, D - 1.2), 0x5a4030, 0, floor + 4.2, -0.3);
     add(new THREE.BoxGeometry(W - 1.18, 0.55, D - 1.18), 0xece6da, 0, floor + 5.15, -0.3);
-    const glassMat = new THREE.MeshLambertMaterial({ color: 0x9aaab0, emissive: 0xffd0a0, emissiveIntensity: 0.15 });
+    const glassMat = litMaterial({ color: 0x9aaab0, emissive: 0xffd0a0, emissiveIntensity: 0.15 });
     this.specialSignMats.push(glassMat);
     const glass = add(new THREE.PlaneGeometry(W - 1.6, 1.6), glassMat, 0, floor + 4.0, (D - 1.2) / 2 - 0.3 + 0.02);
     glass.castShadow = false;
@@ -6422,7 +6423,7 @@ export class Town {
     // 入口（道の側）の木の看板
     const sx = P.x + vx * 2.2 + Math.cos(view) * 2.5, sz = P.z + vz * 2.2 - Math.sin(view) * 2.5;
     const tex = labelTexture('みはらし亭', { w: 128, h: 448, size: 92, bg: '#5a4030', fg: '#f4ead8', vertical: true });
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.5, 0.1), new THREE.MeshLambertMaterial({ map: tex }));
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.5, 0.1), litMaterial({ map: tex }));
     sign.position.set(sx, groundY(sx, sz) + 1.2, sz);
     sign.rotation.y = view + Math.PI;
     sign.castShadow = true;
@@ -6594,7 +6595,7 @@ export class Town {
       for (const [sv, dir] of [[u.sMin, -1], [u.sMax, 1]]) {
         const e = at(sv);
         const fx = Math.cos(mid.ang) * dir, fz = Math.sin(mid.ang) * dir;
-        const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.4), new THREE.MeshLambertMaterial({ map: tex }));
+        const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.4), litMaterial({ map: tex }));
         plate.position.set(e.x + fx * 0.17, deckTop - 0.45, e.z + fz * 0.17);
         plate.rotation.y = Math.atan2(fx, fz);
         this.group.add(plate);
@@ -6607,7 +6608,7 @@ export class Town {
     }
     if (boxes.length) this.group.add(instancedChunks(boxes, lam(0xffffff)));
     if (lights.length) {
-      this.underLightMat = new THREE.MeshLambertMaterial({ color: 0xeef2f0, emissive: 0xf0f4ff, emissiveIntensity: 0.4 });
+      this.underLightMat = litMaterial({ color: 0xeef2f0, emissive: 0xf0f4ff, emissiveIntensity: 0.4 });
       this.specialSignMats.push(this.underLightMat);
       this.group.add(instancedBoxes(lights, this.underLightMat, { cast: false }));
     }
@@ -6636,7 +6637,7 @@ export class Town {
       let low = 0;
       for (const u of [-5.5, 0, 5.5]) for (const v of [-6.5, 0, 6.5]) { const q = at(u, v); low = Math.min(low, terrainY(q.x, q.z) - y0); }
       const baseH = 0.5 - low + 0.4;
-      add(new THREE.BoxGeometry(11, baseH, 13), new THREE.MeshLambertMaterial({ color: 0xc4beb2, map: this._texture('wall') }), 0, 0.1 - baseH / 2, 0);
+      add(new THREE.BoxGeometry(11, baseH, 13), litMaterial({ color: 0xc4beb2, map: this._texture('wall') }), 0, 0.1 - baseH / 2, 0);
       add(new THREE.BoxGeometry(10.9, 0.04, 12.9), 0xb8b2a6, 0, 0.11, 0);
       // 本殿（うしろ、一段高く）と拝殿（前）。朱の柱、白い壁、銅板の緑の屋根
       const vermilion = 0xc8442e, roofC = sea ? 0x4e7a6a : 0x3c4148;
@@ -6654,7 +6655,7 @@ export class Town {
       const rope = add(new THREE.CylinderGeometry(0.11, 0.11, 4.2, 8), 0xd8c890, 0, 3.1, 1.75);
       rope.rotation.z = Math.PI / 2;
       for (const u of [-1.2, 0, 1.2]) add(new THREE.BoxGeometry(0.14, 0.4, 0.02), 0xffffff, u, 2.75, 1.82);
-      add(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshLambertMaterial({ color: 0xd8b048, emissive: 0x302008 }), 0, 2.85, 1.9);
+      add(new THREE.SphereGeometry(0.16, 10, 8), litMaterial({ color: 0xd8b048, emissive: 0x302008 }), 0, 2.85, 1.9);
       add(new THREE.CylinderGeometry(0.03, 0.03, 1.6, 6), 0xc8302a, 0, 2.0, 1.92);
       add(new THREE.BoxGeometry(1.0, 0.55, 0.5), 0x5a3e2c, 0, 0.6, 2.35);
       // 玉垣（低い石の柵）を、社殿のまわりに
@@ -6685,7 +6686,7 @@ export class Town {
       }
       // 手水鉢（参道の左わき）
       add(new THREE.BoxGeometry(1.0, 0.6, 0.6), 0x9a958a, -3.4, 0.4, 3.6);
-      add(new THREE.BoxGeometry(0.85, 0.05, 0.45), new THREE.MeshLambertMaterial({ color: 0x5a7a8a, emissive: 0x0a1418 }), -3.4, 0.71, 3.6);
+      add(new THREE.BoxGeometry(0.85, 0.05, 0.45), litMaterial({ color: 0x5a7a8a, emissive: 0x0a1418 }), -3.4, 0.71, 3.6);
       // 石の鳥居（明神鳥居）：参道の入口
       const tor = new THREE.Group();
       const stone = lam(0xb4aea2);
@@ -6693,7 +6694,7 @@ export class Town {
       const kasagi = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.3, 0.42), stone); kasagi.position.y = 3.9;
       const shimaki = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.18, 0.36), stone); shimaki.position.y = 3.68;
       const nuki = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.2, 0.22), stone); nuki.position.y = 3.05;
-      const gaku = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.62), new THREE.MeshLambertMaterial({ map: labelTexture(name.replace('神社', ''), { w: 128, h: 192, size: 46, bg: '#2a2622', fg: '#e8d8a0', vertical: true }) }));
+      const gaku = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.62), litMaterial({ map: labelTexture(name.replace('神社', ''), { w: 128, h: 192, size: 46, bg: '#2a2622', fg: '#e8d8a0', vertical: true }) }));
       gaku.position.set(0, 3.38, 0.13);
       tor.add(kasagi, shimaki, nuki, gaku);
       tor.traverse((o) => { if (o.isMesh) o.castShadow = true; });
@@ -6731,7 +6732,7 @@ export class Town {
           c.fillStyle = '#c8302a'; c.beginPath(); c.arc(w / 2, 28, 12, 0, Math.PI * 2); c.fill();
           c.fillStyle = '#1a1010'; c.fillRect(w / 2 - 8, 24, 5, 3); c.fillRect(w / 2 + 3, 24, 5, 3); c.fillRect(w / 2 - 5, 33, 10, 2);
         });
-        const emaM = new THREE.MeshLambertMaterial({ map: emaTex });
+        const emaM = litMaterial({ map: emaTex });
         for (let k = 0; k < 8; k++) { const e = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.18), emaM); e.position.set(2.45 + k * 0.25, 1.45 - (k % 2) * 0.05, 2.86); e.rotation.z = (r() - 0.5) * 0.2; g.add(e); }
         for (let k = 0; k < 3; k++) { const st = add(new THREE.CylinderGeometry(0.025, 0.03, 1.4, 6), 0xd8c8a0, -3.2 + k * 0.25, 0.8, 1.6); st.rotation.z = (k - 1) * 0.12; }
       }
@@ -6829,7 +6830,7 @@ export class Town {
       const r2 = A(new THREE.ConeGeometry(5.0, 2.0, 4), tile, 0, 9.9, 0, Math.PI / 4);
       A(new THREE.BoxGeometry(7.0, 0.25, 7.0), tile, 0, 9.0, 0);
       // 相輪：細い柱に九つの輪と、宝珠
-      const gold = new THREE.MeshLambertMaterial({ color: 0x8a7a4a, emissive: 0x201808 });
+      const gold = litMaterial({ color: 0x8a7a4a, emissive: 0x201808 });
       A(new THREE.CylinderGeometry(0.12, 0.16, 4.6, 8), gold, 0, 13.0, 0);
       for (let k = 0; k < 9; k++) A(new THREE.CylinderGeometry(0.5 - k * 0.025, 0.5 - k * 0.025, 0.12, 12), gold, 0, 11.6 + k * 0.33, 0);
       A(new THREE.SphereGeometry(0.28, 10, 8), gold, 0, 15.5, 0);
@@ -6844,7 +6845,7 @@ export class Town {
       rf.scale.set(1, 1, 0.55);
       add(new THREE.BoxGeometry(8.6, 0.3, 4.6), tile, 0, 4.7, gz);
       const tex = labelTexture('浄土寺', { w: 128, h: 320, size: 92, bg: '#3a2a1e', fg: '#e8d8a0', vertical: true });
-      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.3), new THREE.MeshLambertMaterial({ map: tex }));
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.3), litMaterial({ map: tex }));
       plate.position.set(0, 3.7, gz + 1.55);
       g.add(plate);
       // 山門の両わきの築地塀（白壁に瓦）
@@ -6945,7 +6946,7 @@ export class Town {
     const caps = this.stationLanterns.map((l) => ({ x: l.x, y: l.y + l.sy * 0.5, z: l.z, sx: l.sx, sy: l.sx * 0.5, sz: l.sz, color: this.inStationArea?.(l.x, l.z) ? '#7fa898' : '#33383b' }));
     this.group.add(instancedChunks(caps, lam(0xffffff), { detail: 80, cast: false, receive: false, geo: lathe([[0.45, -0.1], [0.85, -0.08], [0.4, 0.28], [0.12, 0.42], [0, 0.7]], 10) }));
     if (this.stationLanterns.length) {
-      this.lanternHeadMat = new THREE.MeshLambertMaterial({ color: 0xf4f0e6, emissive: 0xffb060, emissiveIntensity: 0 });
+      this.lanternHeadMat = litMaterial({ color: 0xf4f0e6, emissive: 0xffb060, emissiveIntensity: 0 });
       this.group.add(instancedBoxes(this.stationLanterns, this.lanternHeadMat, { cast: false, receive: false, geo: lathe([[0, -0.5], [0.36, -0.38], [0.5, 0], [0.38, 0.5]], 8) }));
     }
     const geo = new THREE.BufferGeometry();

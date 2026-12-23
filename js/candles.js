@@ -2,6 +2,7 @@
 //   商店街と坂道には、絵を描いた紙コップの灯籠。駅前の芝生には、小さなガラスのろうそくで輪や波の模様。
 //   炎は1本ずつゆらぎ、まわりにやわらかい光のにじみ。灯りの数は画質の設定で減らす。
 import * as THREE from 'three';
+import { litMaterial } from './lookMaterials.js';
 import { ROADS, POIS, ROPEWAY_STOPS, samplePath, surfaceY, roadLength, nearAnyRoad, inBuilding } from './townMap.js';
 import { canvasTexture, seededRandom } from './util.js';
 
@@ -152,14 +153,14 @@ export class Candles {
     byDesign.forEach((list, k) => {
       if (!list.length) return;
       const tex = cupTexture(k);
-      const mat = new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffb060, emissiveMap: tex, emissiveIntensity: 0, side: THREE.DoubleSide });
+      const mat = litMaterial({ map: tex, emissive: 0xffb060, emissiveMap: tex, emissiveIntensity: 0, side: THREE.DoubleSide });
       this.mats.push(mat);
       const mesh = new THREE.InstancedMesh(cupGeo, mat, list.length);
       list.forEach((c, i) => { m.makeRotationY(r() * 6.28); m.setPosition(c.x, c.y, c.z); mesh.setMatrixAt(i, m); });
       this.group.add(mesh);
     });
     if (votives.length) {
-      const mat = new THREE.MeshLambertMaterial({ color: 0xf4f0e6, emissive: 0xffc070, emissiveIntensity: 0 });
+      const mat = litMaterial({ color: 0xf4f0e6, emissive: 0xffc070, emissiveIntensity: 0 });
       this.mats.push(mat);
       const mesh = new THREE.InstancedMesh(votiveGeo, mat, votives.length);
       votives.forEach((c, i) => { m.makeTranslation(c.x, c.y, c.z); mesh.setMatrixAt(i, m); });

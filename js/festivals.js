@@ -5,6 +5,7 @@
 //   仮装・コスプレ オノミチフェスタ：駅前の芝生の広場に、仮装した人と、白いテントのマルシェ
 //   ベッチャー祭り：面をつけた3体の鬼（ソバ・ベタ・ショーキー）が商店街を歩き、近づくと祝い棒でたたく。神輿も通る
 import * as THREE from 'three';
+import { litMaterial } from './lookMaterials.js';
 import { ROADS, POIS, COAST, SUMMIT, ARCADE_ROADS, samplePath, roadLength, groundY, surfaceY, terrainY, SEA_Y, nearAnyRoad, inBuilding, inSolid, onOnomichiSide, straitAt, walkable } from './townMap.js';
 import { lam, labelTexture } from './townKit.js';
 import { buildPerson, mat } from './people.js';
@@ -90,12 +91,12 @@ function stall(label, { roofA = '#d8302a', roofB = '#f4efe4', cloth = '#c8302a',
   counter.position.set(0, 0.43, 0.5);
   const top = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.05, 0.7), mat('#d8d2c4'));
   top.position.set(0, 0.88, 0.5);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 2.0), new THREE.MeshLambertMaterial({ map: stripeTexture(roofA, roofB) }));
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 2.0), litMaterial({ map: stripeTexture(roofA, roofB) }));
   roof.position.set(0, 2.3, 0);
   roof.rotation.x = -0.12;
   const back = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.1), mat(white ? '#f4f2ec' : cloth));
   back.position.set(0, 1.12, -0.8);
-  const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.42), new THREE.MeshLambertMaterial({ map: labelTexture(label, { w: 512, h: 96, size: 60, bg: white ? '#f4f2ec' : cloth, fg: white ? '#3a3632' : '#fff6e8' }) }));
+  const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.42), litMaterial({ map: labelTexture(label, { w: 512, h: 96, size: 60, bg: white ? '#f4f2ec' : cloth, fg: white ? '#3a3632' : '#fff6e8' }) }));
   noren.position.set(0, 2.02, 0.84);
   g.add(counter, top, roof, back, noren);
   // 台の上の品物（色とりどりの小箱）
@@ -150,7 +151,7 @@ function cosplayer(r) {
   const head = p.parts.head;
   const kind = Math.floor(r() * 5);
   if (kind === 0) {   // マント
-    const cape = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.25), new THREE.MeshLambertMaterial({ color: vivid[Math.floor(r() * vivid.length)], side: THREE.DoubleSide }));
+    const cape = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.25), litMaterial({ color: vivid[Math.floor(r() * vivid.length)], side: THREE.DoubleSide }));
     cape.position.set(0, 1.0, -0.14); cape.rotation.x = 0.12;
     p.parts.torso.parent.add(cape);
   } else if (kind === 1) {   // とんがり帽子
@@ -210,7 +211,7 @@ function oni(r, i) {
 /** 神輿：屋根と鳳凰をのせた箱を、担ぎ棒で4人が担ぐ */
 function mikoshi(r) {
   const g = new THREE.Group();
-  const gold = new THREE.MeshLambertMaterial({ color: 0xd8a838, emissive: 0x3a2a08 }), black = mat('#1a1614');
+  const gold = litMaterial({ color: 0xd8a838, emissive: 0x3a2a08 }), black = mat('#1a1614');
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.8), black); box.position.y = 1.9;
   const base = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.12, 1.0), gold); base.position.y = 1.58;
   const roof = new THREE.Mesh(new THREE.ConeGeometry(0.85, 0.5, 4), black); roof.rotation.y = Math.PI / 4; roof.position.y = 2.45;
@@ -339,7 +340,7 @@ export class Festivals {
     this.audio = audio;
     this.built = {};
     this.active = new Set();
-    this.lanternMat = new THREE.MeshLambertMaterial({ color: 0xd8402a, emissive: 0xff7a3a, emissiveIntensity: 0 });
+    this.lanternMat = litMaterial({ color: 0xd8402a, emissive: 0xff7a3a, emissiveIntensity: 0 });
     this.onToast = null;
   }
 
@@ -404,7 +405,7 @@ export class Festivals {
         bon.push({ x, z, y: groundY(x, z) });
       });
     }
-    const paper = new THREE.MeshLambertMaterial({ color: 0xf6e8e0, emissive: 0xffc8a8, emissiveIntensity: 0 });
+    const paper = litMaterial({ color: 0xf6e8e0, emissive: 0xffc8a8, emissiveIntensity: 0 });
     this.bonboriMat = paper;
     const postG = new THREE.CylinderGeometry(0.04, 0.05, 1.5, 6), boxG = new THREE.BoxGeometry(0.28, 0.42, 0.28);
     const posts = new THREE.InstancedMesh(postG, mat('#5a4430'), bon.length), boxes = new THREE.InstancedMesh(boxG, paper, bon.length);
@@ -421,7 +422,7 @@ export class Festivals {
     const pink = ['#f2c4cf', '#eab4c2', '#f6d4dc'];
     const trees = this.town.sakuraTrees || [];
     // 夜桜：ぼんぼりに照らされて、夜もほんのり白く見える
-    this.yozakura = new THREE.MeshLambertMaterial({ flatShading: true, emissive: 0xf0c0cc, emissiveIntensity: 0 });
+    this.yozakura = litMaterial({ flatShading: true, emissive: 0xf0c0cc, emissiveIntensity: 0 });
     const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.6, 1), this.yozakura, trees.length * 4);
     let k = 0;
     const q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3(), col = new THREE.Color();
@@ -467,7 +468,7 @@ export class Festivals {
     }
     const fg = new THREE.ConeGeometry(0.16, 0.32, 3);
     fg.rotateX(Math.PI);
-    const inst = new THREE.InstancedMesh(fg, new THREE.MeshLambertMaterial(), flags.length);
+    const inst = new THREE.InstancedMesh(fg, litMaterial(), flags.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
     flags.forEach((f, i) => { q.setFromEuler(e.set(0, f.ang, 0)); inst.setMatrixAt(i, m.compose(new THREE.Vector3(f.x, f.y, f.z), q, new THREE.Vector3(1, 1, 0.2))); inst.setColorAt(i, col.set(f.c)); });
     if (flags.length) g.add(inst);

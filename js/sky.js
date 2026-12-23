@@ -1,6 +1,90 @@
 // 空（グラデーション＋雲＋太陽）と尾道水道の海面シェーダー
 import * as THREE from 'three';
-import { glowTexture } from './util.js';
+import { glowTexture, clamp, lerp, smoothstep } from './util.js';
+import { ONOMICHI } from './look.js';
+import { lightAt, skyMesh, skyU } from './onomichi/sky.js';
+
+const setLinear = (c, a) => c.setRGB(a[0], a[1], a[2], THREE.LinearSRGBColorSpace);
+
+// ---------- 尾道さんぽの質感：時刻の光 ----------
+// 町の灯りがともる時刻（timeOfDay.js の night）と、空の暗くなる時刻をそろえる：[ゲームの時刻, 光の表の時刻]
+const HOURS = [[5.6, 5.6], [17.3, 17.3], [18.2, 18.05], [18.8, 18.4], [19.6, 18.85], [21, 21], [24, 21]];
+const tableHour = (h) => {
+  let i = 0;
+  while (i < HOURS.length - 2 && HOURS[i + 1][0] <= h) i++;
+  const [a, b] = [HOURS[i], HOURS[i + 1]];
+  return lerp(a[1], b[1], clamp((h - a[0]) / (b[0] - a[0]), 0, 1));
+};
+const mixLight = (a, b, t) => {
+  const o = {};
+  for (const k of ['zen', 'hor', 'sun', 'fog', 'cl']) o[k] = a[k].map((x, i) => lerp(x, b[k][i], t));
+  for (const k of ['i', 'e', 'n']) o[k] = lerp(a[k], b[k], t);
+  return o;
+};
+const tint = new THREE.Color();
+/** その日の夕暮れの性格（茜空・藤色の宵など）を、光の表の色に重ねる。1をこえる明るさは保つ */
+function moodTint(a, hue, sat) {
+  const m = Math.max(...a, 1e-4);
+  tint.setRGB(a[0] / m, a[1] / m, a[2] / m, THREE.LinearSRGBColorSpace).offsetHSL(hue, sat, 0);
+  return [tint.r * m, tint.g * m, tint.b * m];
+}
+
+/**
+ * いまの時刻の光。色・強さ・露出は onomichi/sky.js の lightAt、太陽と月の向きは、このゲームのもの（time）を使う。
+ * lightAt の表は 5.6〜21時なので、真夜中から明け方は、夜の値から夜明けの値へつなぐ
+ */
+export function lightNow(time) {
+  const h = time.hour;
+  const o = h < 5.6 ? mixLight(lightAt(21), lightAt(5.6), smoothstep(4.2, 5.6, h)) : mixLight(lightAt(tableHour(h)), lightAt(tableHour(h)), 0);
+  const dusk = smoothstep(16.8, 17.9, h) * (1 - smoothstep(19, 19.8, h));
+  if (dusk > 0) {
+    const { hue, sat, purple } = time.mood;
+    for (const k of ['hor', 'sun', 'cl', 'fog']) o[k] = moodTint(o[k], hue * dusk, sat * 0.6 * dusk);
+    if (purple > 0) o.cl = o.cl.map((x, i) => lerp(x, x * [0.95, 0.72, 1.7][i], purple * 0.6 * dusk));
+  }
+  o.sunDir = time.sunDir;
+  o.moonDir = time.moonDir;
+  o.dir = time.lightDir;
+  o.moon = !time.sunUp;
+  o.dirI = time.sunUp ? o.i * smoothstep(-0.06, 0.05, time.sunDir.y)
+    : 0.3 * (h > 12 ? smoothstep(19, 20.2, h) : 1 - smoothstep(4.6, 5.9, h));
+  return o;
+}
+
+/** 空の色を光に合わせ、ときどき空を環境マップ（まわりからの光）に焼きなおす */
+export class SkyLight {
+  constructor(renderer, scene) {
+    this.scene = scene;
+    this.pmrem = new THREE.PMREMGenerator(renderer);
+    this.envScene = new THREE.Scene();
+    this.envScene.add(skyMesh(0));
+    this.envHour = null;
+    this.wait = 0;
+  }
+
+  update(time, L, elapsed, dt, sun, hemi) {
+    setLinear(skyU.uZen.value, L.zen); setLinear(skyU.uHor.value, L.hor); setLinear(skyU.uSC.value, L.sun);
+    setLinear(skyU.uCl.value, L.cl); setLinear(skyU.uFog.value, L.fog);
+    skyU.uSun.value.copy(L.sunDir); skyU.uMoon.value.copy(L.moonDir);
+    skyU.uN.value = L.n; skyU.uT.value = elapsed;
+    skyU.uCover.value = (time.p.cloud - 0.35) * 0.22;
+    skyU.uUroko.value = time.uroko || 0;
+    setLinear(this.scene.fog.color, L.fog);
+    setLinear(sun.color, L.sun); sun.intensity = L.dirI;
+    setLinear(hemi.color, L.zen.map((z, i) => z * 0.6 + L.hor[i] * 0.4)); hemi.groundColor.set(0x8a7a66); hemi.intensity = 0.5;
+    // 焼きなおしは、時刻が少し進んだときだけ（スマホで引っかからないよう、続けては行わない）
+    this.wait -= dt;
+    const gap = Math.abs(time.hour - this.envHour), moved = Math.min(gap, 24 - gap);
+    if (this.envHour === null || moved > 1 || (moved > 0.1 && this.wait <= 0)) {
+      const old = this.env;
+      this.env = this.pmrem.fromScene(this.envScene, 0, 0.1, 10);
+      this.scene.environment = this.env.texture;
+      old?.dispose();
+      this.envHour = time.hour;
+      this.wait = 1;
+    }
+  }
+}
 
 const NOISE_GLSL = /* glsl */ `
   float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
@@ -144,9 +228,16 @@ export class Sky {
     this.moonDisc = new THREE.Mesh(new THREE.CircleGeometry(26, 32), discMat);
     this.moonDisc.renderOrder = -7;
     scene.add(this.moonDisc);
+    if (ONOMICHI) {
+      // 空・雲・星・月を、1つのシェーダーでまとめて描く
+      this.mesh.visible = this.stars.visible = this.moon.visible = this.moonDisc.visible = false;
+      this.dome = skyMesh(1);
+      scene.add(this.dome);
+    }
   }
 
   update(time, camera, elapsed) {
+    if (this.dome) return;   // 色は SkyLight が合わせる
     const p = time.p;
     const u = this.uniforms;
     u.uZenith.value.copy(p.zenith);
@@ -189,6 +280,7 @@ export class Sea {
       uFogColor: { value: new THREE.Color() },
       uFogNear: { value: 200 },
       uFogFar: { value: 3000 },
+      uFogDensity: { value: 0 },
       uTime: { value: 0 },
       uSpec: { value: 1 },
       uMoonDir: { value: new THREE.Vector3() },
@@ -208,7 +300,7 @@ export class Sea {
         ${NOISE_GLSL}
         ${SKY_GRAD_GLSL}
         uniform vec3 uDeep, uFogColor, uMoonDir;
-        uniform float uFogNear, uFogFar, uTime, uSpec, uNight;
+        uniform float uFogNear, uFogFar, uFogDensity, uTime, uSpec, uNight;
         uniform vec4 uWakes[6]; // xy=位置(xz), z=強さ, w=進行方向の角度
         varying vec3 vWorld;
 
@@ -266,7 +358,7 @@ export class Sea {
             col = mix(col, mix(sky, vec3(1.), 0.6), clamp(foam, 0., 0.85));
           }
 
-          float f = smoothstep(uFogNear, uFogFar, dist);
+          float f = uFogDensity > 0. ? 1. - exp(-uFogDensity * uFogDensity * dist * dist) : smoothstep(uFogNear, uFogFar, dist);
           col = mix(col, uFogColor, f);
           gl_FragColor = vec4(col, 1.);
           #include <colorspace_fragment>
@@ -279,7 +371,7 @@ export class Sea {
     scene.add(this.mesh);
   }
 
-  update(time, fog, elapsed, wakes, sky) {
+  update(time, fog, elapsed, wakes, L) {
     const u = this.uniforms;
     const p = time.p;
     u.uZenith.value.copy(p.zenith);
@@ -290,8 +382,15 @@ export class Sea {
     u.uGlow.value = p.glow;
     u.uDeep.value.copy(p.sea);
     u.uFogColor.value.copy(fog.color);
-    u.uFogNear.value = fog.near;
-    u.uFogFar.value = fog.far;
+    if (L) {
+      setLinear(u.uZenith.value, L.zen); setLinear(u.uHorizon.value, L.hor); setLinear(u.uSunColor.value, L.sun);
+      u.uMid.value.copy(u.uHorizon.value).lerp(u.uZenith.value, 0.55);
+      setLinear(u.uDeep.value, [0.012 + L.zen[0] * 0.12, 0.05 * (1 - L.n * 0.8) + L.zen[1] * 0.16, 0.05 * (1 - L.n * 0.75) + L.zen[2] * 0.13]);
+      u.uFogDensity.value = fog.density;
+    } else {
+      u.uFogNear.value = fog.near;
+      u.uFogFar.value = fog.far;
+    }
     u.uTime.value = elapsed;
     u.uSpec.value = time.sunDir.y > -0.03 ? 1 : 0;
     u.uMoonDir.value.copy(time.moonDir);

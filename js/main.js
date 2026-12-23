@@ -1,7 +1,7 @@
 // 『坂道の空き家、尾道にて』技術検証プロトタイプ：エントリポイント
 import * as THREE from 'three';
 import { TimeSystem, TIME_PRESETS } from './timeOfDay.js';
-import { Sky, Sea } from './sky.js';
+import { Sky, Sea, SkyLight, lightNow } from './sky.js';
 import { World, SEA_LEVEL } from './world.js';
 import { Room } from './room.js';
 import { Boats } from './boats.js';
@@ -20,7 +20,8 @@ import { quality } from './quality.js';
 import { EVENTS, eventsOn, eventGlow, forcedEvent, setForcedEvent, whenLabel, dateOf } from './events.js';
 import { Festivals } from './festivals.js';
 import { Candles } from './candles.js';
-import { look, Look, applyToonShading } from './look.js';
+import { look, Look, applyToonShading, ONOMICHI } from './look.js';
+import { dimEnvironment } from './lookMaterials.js';
 import { People } from './people.js';
 import { Koji } from './koji.js';
 
@@ -34,7 +35,7 @@ const DEBUG = params.has('debug');
 const $ = (id) => document.getElementById(id);
 
 // ---------- レンダラ・シーン ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: !ONOMICHI, powerPreference: 'high-performance' });
 // スマホ・タブレット（指で操作する端末）では描画を少し軽くする
 const COARSE = window.matchMedia('(pointer: coarse)').matches;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.s.pixelRatio));
@@ -46,7 +47,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 $('stage').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x88aacc, 420, 3200);
+scene.fog = ONOMICHI ? new THREE.FogExp2(0xffffff, 0.0005) : new THREE.Fog(0x88aacc, 420, 3200);
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.03, 7000);
 camera.position.set(0, 1.08, 0.78); // 座布団に座った目の高さ
@@ -76,6 +77,7 @@ scene.add(sun, sun.target);
 
 // ---------- 世界 ----------
 const sky = new Sky(scene);
+const skyLight = ONOMICHI ? new SkyLight(renderer, scene) : null;   // 尾道さんぽの質感の光（空・環境マップ・太陽・霧）
 const sea = new Sea(scene, SEA_LEVEL);
 const world = new World(scene);
 const room = new Room(scene);
@@ -83,6 +85,7 @@ const boats = new Boats(scene);
 const town = new Town(scene, world);
 const people = new People(scene, quality.s.people);
 const cat = new Cat(scene);
+dimEnvironment(room.group); dimEnvironment(cat.root);   // 部屋の中には、空の光は窓からしか入らない
 const audio = new AudioEngine();
 
 // 町の野良猫たち（その場所から動かない。触れると反応する）
@@ -775,10 +778,12 @@ function frame(fixedDt) {
   hideFaded();
   govern(dt);
   controls.update(dt, t);
+  const L = skyLight ? lightNow(time) : null;
+  skyLight?.update(time, L, t, dt, sun, hemi);
   sky.update(time, camera, t);
   world.update(time, t);
   boats.update(dt, t, p.night);
-  sea.update(time, scene.fog, t, boats.wakes(camera.position));
+  sea.update(time, scene.fog, t, boats.wakes(camera.position), L);
   room.update(time, t, dt, audio.wind);
   cat.update(dt, t, camera);
   people.update(dt, time.hour, camera.position, mode === 'walk' ? walker : null);
@@ -860,7 +865,7 @@ function frame(fixedDt) {
     walking: mode === 'walk', zone: mode === 'walk' ? zoneWeights(walker.x, walker.z) : null,
   });
 
-  view.render(p.night);
+  view.render(p.night, L, t);
 
   if (photoRequested) {
     photoRequested = false;

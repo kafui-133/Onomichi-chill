@@ -1,8 +1,9 @@
 // 町づくりの小道具：看板の文字テクスチャ、四角形のまとめ描き、箱の InstancedMesh
 import * as THREE from 'three';
+import { litMaterial } from './lookMaterials.js';
 import { canvasTexture } from './util.js';
 
-export const lam = (color, opts = {}) => new THREE.MeshLambertMaterial({ color, ...opts });
+export const lam = (color, opts = {}) => litMaterial({ color, ...opts });
 
 // 架空の屋号（実在の店名は使わない）
 const SHOP_NAMES = [
