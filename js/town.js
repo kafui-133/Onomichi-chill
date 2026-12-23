@@ -1124,7 +1124,12 @@ export class Town {
         for (let k = 0; k < across; k++) {
           const o0 = -hw + (road.width * k) / across, o1 = -hw + (road.width * (k + 1)) / across;
           const P = (p, n, o) => { const x = p.x + n.x * o, z = p.z + n.z * o; return [x, groundY(x, z) + lift, z]; };
-          const u0 = (k / across) * uMax, u1 = ((k + 1) / across) * uMax;
+          let u0 = (k / across) * uMax, u1 = ((k + 1) / across) * uMax;
+          // 交差点の中では、ふちの白線を引かない（ふちが、ほかの車道の中に入っているところ）
+          if (ONOMICHI && road.surface === 'asphalt' && (k === 0 || k === across - 1)) {
+            const o = k ? hw : -hw, inside = (p, n) => nearAnyRoad(p.x + n.x * o, p.z + n.z * o, -0.4)?.surface === 'asphalt';
+            if (inside(a, na) || inside(b, nb)) { if (k === 0) u0 = Math.min(u1, 0.2); if (k === across - 1) u1 = Math.max(u0, 0.8); }
+          }
           // 上を向く面になる順番（左→右→右先→左先）
           tb.quad(P(a, na, o0), P(a, na, o1), P(b, nb, o1), P(b, nb, o0), white, [u0, v, u1, v, u1, v1, u0, v1]);
         }
@@ -1547,6 +1552,8 @@ export class Town {
         tb = tbBlock;
         if (wc.r > wc.b * 1.9) wc.set(['#b8a894', '#a99a88', '#c2ab93', '#9c948a'][Math.abs(Math.round(pcx * 3 + pcz)) % 4]);
       }
+      // ロープウェイ山麓駅の駅舎：板壁ではなく、模型の駅とそろいの白い塗り壁
+      if (ONOMICHI && Math.hypot(pcx - ROPEWAY.base.x + 9, pcz - ROPEWAY.base.z) < 14 && area >= 80) { tb = tbBlock; wc.set('#e6e0d2'); }
       roofTile = templeHall ? new THREE.Color(['#353a42', '#3c4148', '#2f343b'][Math.floor(r() * 3)]) : roofTiles[Math.floor(r() * roofTiles.length)];
       let wu = 0;
       for (let i = 0; i < poly.length; i++) {
@@ -1566,6 +1573,16 @@ export class Town {
           for (let k = 0; k <= n; k++) {
             const px = ax + (bx - ax) * (k / n) + ox * 1.6, pz = az + (bz - az) * (k / n) + oz * 1.6;
             tb.quad([px - tx * 0.14, yMin + 0.55, pz - tz * 0.14], [px + tx * 0.14, yMin + 0.55, pz + tz * 0.14], [px + tx * 0.14, top - 1.1, pz + tz * 0.14], [px - tx * 0.14, top - 1.1, pz - tz * 0.14], post);
+          }
+          // 柱のあいだ：障子の戸、縦の格子の窓、板壁のまま、をとりまぜる（乱数の列は使わず、位置から決める）
+          if (ONOMICHI && n && L / n > 1.1 && top - 1.35 - (yMin + 0.6) > 1.3) {
+            const sg = Math.sign(tz * mx - tx * mz) || 1, qx = tz * sg, qz = -tx * sg, hh = Math.min(2.15, top - 1.4 - (yMin + 0.62));
+            for (let k = 0; k < n; k++) {
+              const t = (k + 0.5) / n, px = ax + (bx - ax) * t + qx * 0.055, pz = az + (bz - az) * t + qz * 0.055, v = Math.sin(px * 12.99 + pz * 78.23) * 43758.5, f = v - Math.floor(v);
+              if (terrainY(px, pz) > yMin + 1.6 || f > 0.78) continue;
+              const door = f < 0.5, hy = door ? hh : hh * 0.55;
+              (door ? this.hallShoji ||= [] : this.hallRenji ||= []).push({ x: px, y: door ? yMin + 0.6 + hh / 2 : yMin + 0.6 + hh * 0.68, z: pz, sx: Math.min(2.2, L / n - 0.34), sy: hy, sz: 1, ry: Math.atan2(qx, qz) });
+            }
           }
           for (const hy of [yMin + 1.5, top - 1.25]) tb.quad([ax + ox * 1.3, hy - 0.09, az + oz * 1.3], [bx + ox * 1.3, hy - 0.09, bz + oz * 1.3], [bx + ox * 1.3, hy + 0.09, bz + oz * 1.3], [ax + ox * 1.3, hy + 0.09, az + oz * 1.3], post);
         }
@@ -1786,6 +1803,23 @@ export class Town {
       }
     }
     // 窓（昼は青みがかった暗いガラス）とベランダ
+    for (const [list, shoji] of [[this.hallShoji, true], [this.hallRenji, false]]) if (list) {
+      const tex = canvasTexture(256, 256, (g, w, h) => {
+        g.fillStyle = shoji ? '#e9e2cf' : '#1c1612'; g.fillRect(0, 0, w, h);
+        if (shoji) {
+          g.fillStyle = '#4a3222'; g.fillRect(0, h * 0.56, w, h * 0.44);   // 腰板
+          g.fillStyle = '#5c402c'; for (let k = 0; k < 8; k++) g.fillRect(6 + k * 31, h * 0.6, 27, h * 0.36);
+          g.fillStyle = '#6a4c34'; for (let k = 1; k < 8; k++) g.fillRect(k * 32 - 1.5, 0, 3, h * 0.56); for (let k = 1; k < 5; k++) g.fillRect(0, k * 29, w, 3);
+          g.fillStyle = '#4a3222'; for (const x of [0, 121, 246]) g.fillRect(x, 0, x === 121 ? 14 : 10, h); g.fillRect(0, 0, w, 9); g.fillRect(0, h * 0.55, w, 9); g.fillRect(0, h - 8, w, 8);
+        } else {
+          g.fillStyle = '#5c402c'; for (let k = 0; k < 13; k++) g.fillRect(8 + k * 19, 0, 10, h);
+          g.fillStyle = '#4a3222'; g.fillRect(0, 0, w, 16); g.fillRect(0, h - 16, w, 16); g.fillRect(0, 0, 10, h); g.fillRect(w - 10, 0, 10, h); g.fillRect(0, h / 2 - 5, w, 10);
+        }
+      });
+      const mat = litMaterial({ map: tex, plain: true, emissive: 0xffc890, emissiveMap: shoji ? tex : null, emissiveIntensity: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      if (shoji) this.glowMats.push({ mat, base: 0, add: 0.35 });
+      this.group.add(instancedChunks(list, mat, { detail: 220, cast: false, geo: new THREE.PlaneGeometry(1, 1) }));
+    }
     this.group.add(instancedChunks(facadeWin, windowMaterial(), { cast: false, receive: true, geo: new THREE.PlaneGeometry(1, 1) }));
     this.group.add(instancedChunks(facadeSlab, lam(0xffffff), { cast: true, receive: true }));
     // 1階の店先：シャッターやガラス戸と、店の中の明るさ（夜は灯る）
@@ -3569,6 +3603,19 @@ export class Town {
       this._swapModel('ropeway_station', g, (m) => {
         m.position.set(p.x, y, p.z);
         m.rotation.y = -cableAng + (atTop ? 0 : Math.PI);
+        // ガラスの帯：クリーム色の板に見えないよう、空の映りこみと、カーテン・人の気配のある窓の絵にする（夜は灯る）
+        if (ONOMICHI) m.traverse((o) => {
+          if (o.material?.name !== 'interior_light') return;
+          o.geometry = metreUV(o.geometry, 'concrete');
+          const t = canvasTexture(256, 256, (g, w, h) => {
+            const s2 = g.createLinearGradient(0, 0, 0, h); s2.addColorStop(0, '#9fb8c4'); s2.addColorStop(0.45, '#5e7682'); s2.addColorStop(1, '#3a4a52'); g.fillStyle = s2; g.fillRect(0, 0, w, h);
+            g.fillStyle = 'rgba(226,214,186,0.55)'; g.fillRect(0, 0, w, 46); g.fillRect(0, 46, 40, 170);
+            g.fillStyle = 'rgba(255,255,255,0.16)'; for (const x of [70, 176]) { g.beginPath(); g.moveTo(x + 44, 0); g.lineTo(x + 72, 0); g.lineTo(x + 8, h); g.lineTo(x - 20, h); g.fill(); }
+            g.fillStyle = '#40484c'; g.fillRect(0, 0, w, 7); g.fillRect(0, h - 7, w, 7); g.fillRect(124, 0, 8, h);
+          });
+          t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / 1.2, 1 / 1.5);
+          o.material.color.set(0xffffff); o.material.map = t; o.material.emissiveMap = t; o.material.needsUpdate = true;
+        });
         for (const c of sg.children) { c.position.y = 6.0; c.position.z = Math.sign(c.position.z) * 4.23; }
         // 山頂駅の、以前の簡単な駅舎（_moreSights）も片づける
         if (atTop && this.ropeTopBody) { this.ropeTopBody.parent?.remove(this.ropeTopBody); this.ropeTopBody = null; }
@@ -4356,6 +4403,14 @@ export class Town {
       const low = Math.min(...[[-8, -7], [8, -7], [8, 7], [-8, 7]].map(([a, b]) => terrainY(P.x + a, P.z + b)));
       m.position.set(P.x, Math.max(low + 0.5, y - 2.5), P.z);
       m.rotation.y = yaw;
+      // 石垣：しま模様ではなく、大きさのちがう石を積んだ絵に（絵の1枚は約2m四方。面にそって貼る）
+      if (ONOMICHI) m.traverse((o) => {
+        if (!/^stone/.test(o.material?.name || '')) return;
+        const name = o.material.name;
+        o.geometry = metreUV(o.geometry, 'granite');
+        o.material = surf('stonewall', { color: 0xa39c8e }, { by: 'uv', tile: [0.42, 0.42] });
+        o.material.name = name;
+      });
     });
   }
 
@@ -5495,7 +5550,7 @@ export class Town {
       for (let z = C.z - R; z < C.z + R; z += cell) {
         const cx = x + cell / 2, cz = z + cell / 2;
         if (!this.inStationArea(cx, cz)) continue;
-        if (demAt(cx, cz) < SEA_Y + 0.8 || nearAnyRoad(cx, cz, -1.3)) continue;
+        if (demAt(cx, cz) < SEA_Y + 0.8 || nearAnyRoad(cx, cz, ONOMICHI ? -2 : -1.3)) continue;
         const under = inBuilding(cx, cz);   // 建物の壁ぎわのマスも、壁の下まで敷く
         if (under && [[x, z], [x + cell, z], [x, z + cell], [x + cell, z + cell]].every(([a, b]) => inBuilding(a, b))) continue;
         // 道のふちのマスは、道の下へもぐらせる（道と石畳のあいだに、三角のすき間が残らないように）
@@ -5509,6 +5564,12 @@ export class Town {
         else col.setRGB(k ? 0.73 : 0.7, k ? 0.72 : 0.69, k ? 0.69 : 0.66);   // 石畳の広場
         const P = (px, pz) => [px, groundY(px, pz) + 0.035, pz];
         const q = [P(x, z), P(x, z + cell), P(x + cell, z + cell), P(x + cell, z)];
+        if (ONOMICHI && !lawn && w > 5) {
+          // 石畳の模様：10m ごとに濃い御影石の帯、マスごとにわずかな濃淡
+          const i = Math.floor(x / cell), j = Math.floor(z / cell), t = Math.sin(i * 12.99 + j * 78.23) * 43758.5, f = 1 + ((t - Math.floor(t)) - 0.5) * 0.07;
+          if (((i % 6) + 6) % 6 === 0 || ((j % 6) + 6) % 6 === 0) col.setRGB(0.5 * f, 0.485 * f, 0.47 * f); else col.multiplyScalar(f);
+        }
+        if (!lawn && ONOMICHI && this._besideRoad(x, z, cell, 0.035, (t) => tb.quad(...t, col, groundUV(t)))) continue;
         if (!lawn) tb.quad(...q, col, groundUV(q));
         else {
           lawnTb.quad(...q, col, groundUV(q, 5));
@@ -5542,11 +5603,15 @@ export class Town {
     // 横断歩道（駅前の広い道）
     const zebra = new TriBatch();
     const white = new THREE.Color(0.92, 0.92, 0.9);
+    const crossed = [];
     for (const road of ROADS) {
       if (road.surface !== 'asphalt' || road.width < 5.5) continue;
       for (const p of samplePath(road.pts, 38).slice(1, -1)) {
         if (!this.inStationArea(p.x, p.z)) continue;
         const tx = Math.cos(p.angle), tz = Math.sin(p.angle), nx = -tz, nz = tx;
+        // 近すぎる横断歩道は並べない（となりの車線の、すぐ横に続くものは残す）
+        if (ONOMICHI && crossed.some((c) => { const dx = p.x - c.x, dz = p.z - c.z, u = Math.abs(dx * tx + dz * tz), v = Math.abs(dx * nx + dz * nz); return u < 30 && u > 3 && v < 22; })) continue;
+        crossed.push(p);
         const n = Math.floor((road.width - 0.6) / 0.9);
         for (let k = 0; k < n; k++) {
           const o = -road.width / 2 + 0.5 + k * 0.9;
@@ -5558,7 +5623,7 @@ export class Town {
     this.group.add(new THREE.Mesh(zebra.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })));
 
     // 花壇：石畳の小径のわきに、御影石のふちの低い植え込み（刈りこんだ生け垣と、ときどき花）
-    const curbs = [], hedges = [];
+    const curbs = [], hedges = [], saplings = [], stems = [], yr = seededRandom('station-saplings');
     const sr = seededRandom('station-beds');
     for (const road of ROADS) {
       if (road.surface !== 'stone' || road.covered) continue;
@@ -5578,6 +5643,11 @@ export class Town {
           for (let k = 0; k < 5; k++) {
             const u = (k - 2) * 0.78, qx = x + Math.cos(p.angle) * u, qz = z + Math.sin(p.angle) * u;
             hedges.push({ x: qx, y: y + 0.72, z: qz, sx: 0.95, sy: 0.55, sz: 0.95, ry: sr() * 6, color: new THREE.Color().setHSL(0.27 + sr() * 0.04, 0.4, 0.24 + sr() * 0.05) });
+            if (ONOMICHI && k === 2) {   // まん中に、細い幹の若木（花壇の当たり判定の中）
+              const h2 = 2.1 + yr() * 0.7, w2 = 1.35 + yr() * 0.4;
+              stems.push({ x: qx, y: y + 0.45 + h2 / 2, z: qz, sx: 0.11, sy: h2, sz: 0.11, ry, color: '#6a5a48' });
+              saplings.push({ x: qx, y: y + 0.45 + h2 + w2 * 0.35, z: qz, sx: w2, sy: w2 * 1.15, sz: w2, ry: yr() * 6, color: new THREE.Color().setHSL(0.24 + yr() * 0.05, 0.38, 0.27 + yr() * 0.05) });
+            }
             // ときどき、葉の上に小さな花
             if (sr() < 0.3) {
               const fc = ['#d84a6a', '#e8c040', '#f0eef0', '#b070c8'][Math.floor(sr() * 4)];
@@ -5589,8 +5659,10 @@ export class Town {
       }
     }
     if (curbs.length) {
+      curbs.push(...stems);
       this.group.add(instancedChunks(curbs, lam(0xffffff), { detail: 140 }));
       this.group.add(this._leafy(hedges, 'ball', { detail: 120 }));
+      if (saplings.length) this.group.add(this._leafy(saplings, 'crown', { detail: 200 }));
     }
     // バスのりば：駅前の広い道ぞいに、屋根とベンチと、のりばの標識
     const stops = [];
@@ -5662,6 +5734,22 @@ export class Town {
       this.group.add(g);
     }
     this._plazaFurniture(st, pr, nearWater);
+  }
+
+  /**
+   * 道のふちにかかる床のマス（一辺 cell m）を、細かく分けて敷く。道の中に入る角は道の下へもぐらせ、すっかり道の中のマスは敷かない
+   * （床が車道の上にギザギザに重ならないように）。put(四隅) を呼ぶ。道にかからないマスなら false を返す
+   */
+  _besideRoad(x, z, cell, lift, put, skip = null) {
+    if (!nearAnyRoad(x + cell / 2, z + cell / 2, cell * 0.75)) return false;
+    const s2 = Math.min(cell, quality.s.people < 1 ? 1 : 0.5);
+    const P = (px, pz) => [px, groundY(px, pz) + (nearAnyRoad(px, pz, 0.12) ? Math.min(0, lift) : lift), pz];
+    for (let u = x; u < x + cell - 0.01; u += s2) for (let v = z; v < z + cell - 0.01; v += s2) {
+      const c = [[u, v], [u, v + s2], [u + s2, v + s2], [u + s2, v]];
+      if (skip?.(u + s2 / 2, v + s2 / 2) || c.every(([a, b]) => nearAnyRoad(a, b, -0.25))) continue;
+      put(c.map(([a, b]) => P(a, b)));
+    }
+    return true;
   }
 
   /** 駅前の広場の家具：円いベンチつきの並木、木のベンチ、自転車置き場、案内板、車止め、点字ブロック */
@@ -5828,11 +5916,13 @@ export class Town {
         if ([[x, z], [x, z + 2], [x + 2, z + 2], [x + 2, z]].some(([a, b]) => wet(a, b))) {
           for (let u = x; u < x + 2; u += 0.5) for (let v = z; v < z + 2; v += 0.5) {
             if (wet(u + 0.25, v + 0.25)) continue;
+            if (ONOMICHI && this._besideRoad(u, v, 0.5, 0.02, (t) => lot.quad(...t, lotC, groundUV(t)))) continue;
             const t = [P(u, v), P(u, v + 0.5), P(u + 0.5, v + 0.5), P(u + 0.5, v)];
             lot.quad(...t, lotC, groundUV(t));
           }
           continue;
         }
+        if (ONOMICHI && this._besideRoad(x, z, 2, 0.02, (t) => lot.quad(...t, lotC, groundUV(t)))) continue;
         lot.quad(...q, lotC, groundUV(q));
       }
     }
@@ -7336,6 +7426,7 @@ export class Town {
             this.stationLanterns.push({ x: hx, y: y + 3.55, z: hz, sx: 0.32, sy: 0.48, sz: 0.32, ry: -p.angle });
             this.lampPositions.push([hx, y + 3.55, hz]);
           }
+          if (ONOMICHI && i % 2) for (const f of [0, Math.PI]) (this.lampFlags ||= []).push({ x: x - Math.sin(p.angle) * 0.36 + Math.sin(-p.angle + Math.PI / 2 + f) * 0.012, y: y + 2.65, z: z + Math.cos(p.angle) * 0.36 + Math.cos(-p.angle + Math.PI / 2 + f) * 0.012, sx: 0.5, sy: 1.25, sz: 1, ry: -p.angle + Math.PI / 2 + f });
           return;
         }
         posts.push({ x, y: y + 1.7, z, sx: 0.1, sy: 3.4, sz: 0.1, color: '#2f3336' });
@@ -7375,6 +7466,17 @@ export class Town {
     this.group.add(instancedChunks(arms, lam(0xffffff), { detail: 120, cast: false, receive: false }));
     const caps = this.stationLanterns.map((l) => ({ x: l.x, y: l.y + l.sy * 0.5, z: l.z, sx: l.sx, sy: l.sx * 0.5, sz: l.sz, color: this.inStationArea?.(l.x, l.z) ? '#7fa898' : '#33383b' }));
     this.group.add(instancedChunks(caps, lam(0xffffff), { detail: 80, cast: false, receive: false, geo: lathe([[0.45, -0.1], [0.85, -0.08], [0.4, 0.28], [0.12, 0.42], [0, 0.7]], 10) }));
+    if (this.lampFlags) {
+      // 駅前の街灯にさげた旗（海の青に、帆かけ舟と波）
+      const flag = canvasTexture(128, 320, (g, w, h) => {
+        g.fillStyle = '#1f5a7a'; g.fillRect(0, 0, w, h); g.fillStyle = '#e8e2d0'; g.fillRect(0, 0, w, 14); g.fillRect(0, h - 14, w, 14);
+        g.beginPath(); g.moveTo(66, 40); g.lineTo(66, 104); g.lineTo(28, 104); g.fill(); g.beginPath(); g.moveTo(72, 52); g.lineTo(72, 104); g.lineTo(100, 104); g.fill();
+        g.beginPath(); g.moveTo(22, 112); g.lineTo(106, 112); g.lineTo(92, 128); g.lineTo(36, 128); g.fill();
+        g.font = '700 58px "Shippori Mincho","Noto Serif JP",serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('尾', w / 2, 186); g.fillText('道', w / 2, 248);
+        g.strokeStyle = '#8fc4d8'; g.lineWidth = 5; g.beginPath(); for (let x = 0; x <= w; x += 4) g.lineTo(x, 286 + Math.sin(x / 10) * 5); g.stroke();
+      });
+      this.group.add(instancedChunks(this.lampFlags, lam(0xffffff, { map: flag }), { detail: 110, cast: false, geo: new THREE.PlaneGeometry(1, 1) }));
+    }
     if (this.stationLanterns.length) {
       this.lanternHeadMat = litMaterial({ color: 0xf4f0e6, emissive: 0xffb060, emissiveIntensity: 0 });
       this.group.add(instancedBoxes(this.stationLanterns, this.lanternHeadMat, { cast: false, receive: false, geo: lathe([[0, -0.5], [0.36, -0.38], [0.5, 0], [0.38, 0.5]], 8) }));
