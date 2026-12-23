@@ -1,7 +1,8 @@
 // 町づくりの小道具：看板の文字テクスチャ、四角形のまとめ描き、箱の InstancedMesh
 import * as THREE from 'three';
-import { litMaterial } from './lookMaterials.js';
+import { litMaterial, skin } from './lookMaterials.js';
 import { canvasTexture } from './util.js';
+import { ONOMICHI } from './look.js';
 
 export const lam = (color, opts = {}) => litMaterial({ color, ...opts });
 
@@ -275,6 +276,7 @@ export function windowMaterial() {
 
 /** 箱の壁に、実際の大きさ（3m ごと）で壁の絵をくり返す素材。箱を引きのばしても、絵が間のびしない。上の面は無地 */
 export function boxWallMaterial(map) {
+  if (ONOMICHI) return skin('wall', { color: 0xffffff, map });
   const m = lam(0xffffff, { map });
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>

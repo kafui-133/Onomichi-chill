@@ -5,9 +5,13 @@ import * as THREE from 'three';
 import { ONOMICHI } from './look.js';
 import { makeTextures } from './onomichi/tex.js';
 
-/** new THREE.MeshLambertMaterial(opts) の代わり */
-export function litMaterial(opts = {}) {
+/**
+ * new THREE.MeshLambertMaterial(opts) の代わり。新しい質感では、絵のない無地の材質に、色から選んだ質感
+ * （茶色は木、灰色は石やコンクリート、白や色つきはうすい塗りむら）をつける。plain: true は無地のまま（人の肌や服）
+ */
+export function litMaterial({ plain = false, ...opts } = {}) {
   if (!ONOMICHI) return new THREE.MeshLambertMaterial(opts);
+  if (!plain && !opts.map && !opts.transparent && opts.emissive === undefined) return skin('auto', opts);
   return new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, ...opts });
 }
 
@@ -18,11 +22,9 @@ export function dimEnvironment(root, k = 0.25) {
 }
 
 // ---------- 質感（onomichi/tex.js）を、いまの色の上に重ねる ----------
-/** 質感のテクスチャ。ほかの絵では作らない（読みこみも重くならない） */
-const TEX = ONOMICHI ? await makeTextures(async () => {}) : null;
-/** テクスチャ1枚の幅（m） */
+/** テクスチャ1枚の幅（m）。並びは、下の束（配列テクスチャ）の層の番号 */
 const WIDTH = { soil: 4, forest: 60, granite: 1.8, stonewall: 2.6, pave: 1.8, asphalt: 3.4, concrete: 3, plaster: 3.2, yakisugi: 2, wood: 1.2, kawara: 1.12, tin: 1.9 };
-const WARM = new THREE.Color().setRGB(1.16, 1, 0.76, THREE.LinearSRGBColorSpace);
+const KINDS = Object.keys(WIDTH), LAYER = Object.fromEntries(KINDS.map((k, i) => [k, i]));
 const means = new Map();
 const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 /** 絵の平均の色（リニア）。平均で割って重ねると、もとの明るさと色を保ったまま、むらと凹凸だけが足される */
@@ -38,13 +40,92 @@ function meanColor(tex) {
   return m;
 }
 
+/**
+ * 12種類の質感を、2枚の配列テクスチャ（色／凹凸と粗さ）に束ねる。材質ごとにテクスチャを切りかえずにすみ、
+ * 1つの材質の中で、木・しっくい・トタンなどを選べる。ほかの絵では作らない（読みこみも重くならない）
+ */
+const PACK = ONOMICHI ? await (async () => {
+  const T = await makeTextures(async () => {});
+  const S = T.soil.map.image.width, N = S * S * 4, color = new Uint8Array(N * KINDS.length), relief = new Uint8Array(N * KINDS.length);
+  const inv = [];
+  KINDS.forEach((k, l) => {
+    const n = T[k].normalMap.image.data, q = T[k].roughnessMap.image.data;
+    color.set(T[k].map.image.data, l * N);
+    for (let i = 0; i < N; i += 4) { const o = l * N + i; relief[o] = n[i]; relief[o + 1] = n[i + 1]; relief[o + 2] = q[i + 1]; relief[o + 3] = 255; }
+    const m = meanColor(T[k].map);
+    inv.push(new THREE.Vector3(1 / m.r, 1 / m.g, 1 / m.b));
+  });
+  const array = (data, srgb) => {
+    const t = new THREE.DataArrayTexture(data, S, S, KINDS.length);
+    t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.anisotropy = matchMedia('(pointer: coarse)').matches ? 1 : 4;   // スマホでは、重いわりに見分けがつきにくいので使わない
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+    return t;
+  };
+  return { mean: Object.fromEntries(KINDS.map((k) => [k, meanColor(T[k].map).clone()])), uniforms: {
+    sColor: { value: array(color, true) }, sRelief: { value: array(relief, false) },
+    sInv: { value: inv }, sWide: { value: KINDS.map((k) => WIDTH[k]) },
+  } };
+})() : null;
+
+const VERT = 'varying vec2 sLocal;\nvarying vec3 sP, sN;\nflat varying vec3 sSize;\nflat varying vec4 sPick;\n';
+/** どちらの材質でも使う、フラグメント側の道具。sUV・sGX・sGY は、いま貼っている場所と、その変わりかた */
+const FRAG = `uniform mediump sampler2DArray sColor, sRelief;
+uniform vec3 sInv[${KINDS.length}];
+uniform float sWide[${KINDS.length}];
+varying vec2 sLocal;
+varying vec3 sP, sN;
+flat varying vec3 sSize;
+flat varying vec4 sPick;
+vec2 sUV, sGX, sGY;
+float sL, sBump, sMixK, sNear;
+vec3 sMean1(vec3 c, float k) { return mix(vec3(dot(c, vec3(0.3333))), c, k); }
+vec3 sTex(float l, float sat) { return sMean1(textureGrad(sColor, vec3(sUV, l), sGX, sGY).rgb * sInv[int(l)], sat); }
+vec3 sWave(vec3 eye, vec3 N, float side) {
+  vec3 m = textureGrad(sRelief, vec3(sUV, sL), sGX, sGY).xyz;
+  vec2 w = (m.xy * 2.0 - 1.0) * sBump;
+  vec3 q0 = dFdx(eye), q1 = dFdy(eye), a = cross(q1, N), b = cross(N, q0);
+  vec3 T = a * sGX.x + b * sGY.x, B = a * sGX.y + b * sGY.y;
+  float d = max(dot(T, T), dot(B, B)), k = d == 0.0 ? 0.0 : inversesqrt(d) * side;
+  return normalize((T * w.x + B * w.y) * k + N * sqrt(max(0.05, 1.0 - min(0.95, dot(w, w)))));
+}
+`;
+const ROUGH = `float roughnessFactor = roughness;
+  if (sNear > 0.0) roughnessFactor = mix(roughness, mix(0.88, textureGrad(sRelief, vec3(sUV, sL), sGX, sGY).z, sNear), sMixK);`;
+const NORMAL = `#include <normal_fragment_maps>
+  if (sNear > 0.0 && sBump > 0.0) normal = sWave(-vViewPosition, normal, faceDirection);`;
+
+function inject(m, key, uniforms, vert, frag) {
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, PACK.uniforms, uniforms);
+    sh.vertexShader = VERT + (vert.head || '') + sh.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+      mat4 sMat = modelMatrix;
+      #ifdef USE_INSTANCING
+        sMat = modelMatrix * instanceMatrix;
+      #endif
+      sLocal = uv; sSize = vec3(0.0, 1.0, 0.0); sPick = vec4(0.0);
+      sP = (sMat * vec4(position, 1.0)).xyz; sN = normalize(mat3(sMat) * normal);
+      ${vert.main}`);
+    sh.fragmentShader = FRAG + (frag.head || '') + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      // 凹凸と粗さは、近くだけ（遠くは見分けがつかないので、計算を省く）
+      sNear = 1.0 - smoothstep(35.0, 60.0, length(vViewPosition));
+{\n${frag.main}\n  sBump *= sNear;\n}`)
+      .replace('#include <roughnessmap_fragment>', ROUGH)
+      .replace('#include <normal_fragment_maps>', NORMAL);
+  };
+  m.customProgramCacheKey = () => key;
+  return m;
+}
+
+// ---------- 地面・道・石段・石垣などの大きな面 ----------
 // どこを基準に貼るか（形や UV は変えず、シェーダーの中で決める）
 const PROJECT = {
-  xz: 'sUv = sPos.xz;',                                                                       // 地面：真上から
-  uv: 'sUv = uv;',                                      // 道・石垣：いまの UV にそって
-  face: 'sUv = abs(sNor.y) > 0.7 ? sPos.xz : (abs(sNor.x) > abs(sNor.z) ? sPos.zy : sPos.xy);', // 建てた面：面の向きごとに
-  box: `vec3 sBox = vec3(length(sMat[0].xyz), length(sMat[1].xyz), length(sMat[2].xyz)) * position;
-        sUv = (abs(normal.y) > 0.5 ? sBox.xz : (abs(normal.x) > 0.5 ? sBox.zy : sBox.xy)) + fract(sMat[3].xz * 0.37) * 7.0;`,  // 並べた箱：箱の寸法で
+  xz: 'sUV = sP.xz / uTile;',                                                                                   // 地面：真上から
+  uv: 'sUV = sLocal * uTile;',                                                                                  // 道・石垣：いまの UV にそって
+  face: 'vec3 sA = abs(sN); sUV = (sA.y > 0.7 ? sP.xz : (sA.x > sA.z ? sP.zy : sP.xy)) / uTile;',               // 建てた面：面の向きごとに
 };
 /** 帯の両わきの線（道の UV の u = 0〜1 が道の幅） */
 const EDGES = {
@@ -54,6 +135,12 @@ const EDGES = {
   kerb: `float sE = min(sLocal.x, 1.0 - sLocal.x);
     diffuseColor.rgb = mix(vec3(0.27, 0.25, 0.21) * (0.7 + 0.3 * sFar), diffuseColor.rgb, smoothstep(0.074, 0.08, sE)) * (1.0 - 0.45 * smoothstep(0.008, 0.0, abs(sE - 0.078)));`,
 };
+const WARM = new THREE.Color().setRGB(1.16, 1, 0.76, THREE.LinearSRGBColorSpace);
+
+/** 今の絵（map）をやめて、その平均の色を材質の色に写す */
+function dropMap(m) {
+  if (m.map) { m.color.multiply(meanColor(m.map)); m.map = null; }
+}
 
 /**
  * 質感つきの材質。kind は tex.js の名前（'terrain' は、草の色のところを soil、灰色のところを asphalt の粒にする）。
@@ -63,48 +150,167 @@ const EDGES = {
  */
 export function surf(kind, opts = {}, o = {}) {
   if (!ONOMICHI) return litMaterial(opts);
-  const terrain = kind === 'terrain', name = terrain ? 'soil' : kind, T = TEX[name];
+  const terrain = kind === 'terrain', name = terrain ? 'soil' : kind;
   const { by = 'face', keep = false, tone = 0, gain = 1, bump = 1, edge = '', sky = 1 } = o;
-  const m = litMaterial({ ...opts, roughness: 1, normalMap: T.normalMap, roughnessMap: T.roughnessMap });
-  m.normalScale.setScalar(bump);
+  const m = litMaterial({ ...opts, plain: true, roughness: 1 });
   m.envMapIntensity = sky;
-  if (m.map && !keep) { m.color.multiply(meanColor(m.map)); m.map = null; }
+  if (!keep) dropMap(m);
   m.color.multiplyScalar(gain);
   const tile = o.tile ?? WIDTH[name], [tu, tv] = Array.isArray(tile) ? tile : [tile, tile];
   // 石畳は、日かげで空の青を受けて冷たく見えるので、砂岩ふうの暖かい色へ寄せる
-  const mean = meanColor(T.map).clone();
-  const hue = kind === 'pave' ? mean.clone().multiply(WARM) : mean, lum = hue.r * 0.2126 + hue.g * 0.7152 + hue.b * 0.0722;
-  const uniforms = {
-    uDet: { value: T.map }, uTile: { value: new THREE.Vector2(tu, tv) },
-    uInv: { value: new THREE.Vector3(1 / mean.r, 1 / mean.g, 1 / mean.b) },
-    uHue: { value: new THREE.Vector4(hue.r / lum, hue.g / lum, hue.b / lum, tone) },
-  };
-  if (terrain) { uniforms.uDet2 = { value: TEX.asphalt.map }; const a = meanColor(TEX.asphalt.map); uniforms.uInv2 = { value: new THREE.Vector3(1 / a.r, 1 / a.g, 1 / a.b) }; }
-  m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, uniforms);
-    sh.vertexShader = 'uniform vec2 uTile;\nvarying vec2 sLocal;\n' + sh.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
-      mat4 sMat = modelMatrix;
-      #ifdef USE_INSTANCING
-        sMat = modelMatrix * instanceMatrix;
-      #endif
-      vec3 sPos = (sMat * vec4(position, 1.0)).xyz, sNor = normalize(mat3(sMat) * normal);
-      vec2 sUv;
+  const hue = PACK.mean[name].clone();
+  if (kind === 'pave') hue.multiply(WARM);
+  const lum = hue.r * 0.2126 + hue.g * 0.7152 + hue.b * 0.0722;
+  const uniforms = { uTile: { value: new THREE.Vector2(tu, tv) }, uHue: { value: new THREE.Vector4(hue.r / lum, hue.g / lum, hue.b / lum, tone) }, uLay: { value: new THREE.Vector2(LAYER[name], bump) } };
+  // くり返しが目立たないよう、ずっと大きく引きのばした同じ絵を、うすく重ねる
+  return inject(m, `surf|${by}|${edge}|${terrain ? 1 : 0}|${['asphalt', 'granite', 'stonewall'].includes(name) ? 1 : 0}`, uniforms, { main: '' }, { head: 'uniform vec2 uTile, uLay;\nuniform vec4 uHue;\n', main: `
       ${PROJECT[by]}
-      sLocal = uv;
-      vNormalMapUv = vRoughnessMapUv = sUv ${by === 'uv' ? '* uTile' : '/ uTile'};`);
-    // くり返しが目立たないよう、ずっと大きく引きのばした同じ絵を、うすく重ねる
-    sh.fragmentShader = `uniform sampler2D uDet;\nuniform vec3 uInv;\nuniform vec4 uHue;\nvarying vec2 sLocal;\n${terrain ? 'uniform sampler2D uDet2;\nuniform vec3 uInv2;\nfloat sGreen;\n' : ''}` + sh.fragmentShader
-      .replace('#include <color_fragment>', `#include <color_fragment>
-      vec3 sDet = texture2D(uDet, vNormalMapUv).rgb * uInv, sFar = texture2D(uDet, vNormalMapUv * 0.137 + 0.31).rgb * uInv;
-      ${terrain ? `sGreen = smoothstep(0.02, 0.09, (diffuseColor.g - diffuseColor.b) / max(diffuseColor.g, 0.02) - 0.12);
-      sDet = mix(texture2D(uDet2, vNormalMapUv * 1.18).rgb * uInv2, sDet, sGreen); sFar = mix(vec3(1.0), sFar, sGreen);
-      float sTone = uHue.w * sGreen;` : 'float sTone = uHue.w;'}
-      // 色のむらは弱めて（土が紫や桃色に転ばないように）、明るさのむらは残す
-      sDet = mix(vec3(dot(sDet, vec3(0.3333))), sDet, 0.45); sFar = mix(vec3(dot(sFar, vec3(0.3333))), sFar, 0.45);
+      sGX = dFdx(sUV); sGY = dFdy(sUV); sL = uLay.x; sBump = uLay.y; sMixK = 1.0;
+      float sTone = uHue.w;
+      ${terrain ? `float sGreen = smoothstep(0.02, 0.09, (diffuseColor.g - diffuseColor.b) / max(diffuseColor.g, 0.02) - 0.12);
+      if (sGreen < 0.5) sL = ${LAYER.asphalt}.0;
+      sBump *= mix(0.3, 1.0, sGreen); sTone *= sGreen;` : ''}
+      vec3 sDet = sTex(sL, 0.45), sFar = sMean1(textureGrad(sColor, vec3(sUV * 0.137 + 0.31, sL), sGX * 0.137, sGY * 0.137).rgb * sInv[int(sL)], 0.45);
+      ${terrain ? 'sFar = mix(vec3(1.0), sFar, sGreen);' : ''}
       diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * uHue.rgb, sTone) * sDet * mix(vec3(1.0), sFar, 0.45);
-      ${EDGES[edge] || ''}`);
-    if (terrain) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * mix(0.3, 1.0, sGreen);'));
-  };
-  m.customProgramCacheKey = () => `surf|${by}|${edge}|${terrain ? 1 : 0}`;
-  return m;
+      ${['asphalt', 'granite', 'stonewall'].includes(name) ? 'diffuseColor.rgb *= vec3(1.1, 1.0, 0.82);' : terrain ? 'diffuseColor.rgb *= mix(vec3(1.1, 1.0, 0.82), vec3(1.0), sGreen);' : ''}   // 灰色の地面は、空の青を受けて冷たく見えるので少し暖かく
+      ${EDGES[edge] || ''}` });
+}
+
+// ---------- 建物と小物 ----------
+// 頂点側で、面の色から質感の層を選ぶ（sPick = 層の番号, 色むらの強さ, 凹凸の強さ, 色味の残し具合）
+const PICK_HEAD = 'uniform vec3 diffuse;\n';
+const BROWN = `vec3 sC = diffuse;
+      #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+        sC *= vColor.rgb;
+      #endif
+      float sHi = max(sC.r, max(sC.g, sC.b)), sLo = min(sC.r, min(sC.g, sC.b)), sGray = (sHi - sLo) / max(sHi, 0.001);
+      bool sBrown = sC.r > sC.g * 1.12 && sC.g > sC.b * 1.08 && sC.g > sC.r * 0.3 && sC.g < sC.r * 0.8 && sC.b < sC.r * 0.72;
+      float sHash = fract(sin(dot(floor(sC * 97.0) + floor(sSeed * 3.0), vec3(12.98, 78.23, 37.71))) * 43758.5);`;
+const L = (k) => LAYER[k] + '.0';
+const PICKS = {
+  // 小物：茶色は木、灰色は石（明るいもの）かコンクリート、黒や色つきは、うすい塗りむら
+  auto: `${BROWN}
+      sPick = sBrown ? vec4(${L('wood')}, 0.85, 0.8, 0.5) : sGray < 0.3 ? (sHi > 0.6 ? vec4(${L('plaster')}, 0.3, 0.3, 0.5) : sHi > 0.09 ? vec4(${L('granite')}, 0.6, 0.6, 0.4) : vec4(${L('concrete')}, 0.25, 0.2, 0.5)) : vec4(${L('concrete')}, 0.3, 0.25, 0.5);`,
+  // 家の壁：茶色は焼杉、明るい色はしっくい（家によってトタン）、暗い灰色はコンクリート
+  wall: `${BROWN}
+      sPick = sBrown && sHi < 0.4 ? vec4(${L('yakisugi')}, 1.0, 1.0, 0.7) : sHash < 0.2 ? vec4(${L('tin')}, 0.95, 1.0, 1.0) : sHi < 0.35 && sGray < 0.3 ? vec4(${L('concrete')}, 0.9, 0.8, 0.7) : vec4(${L('plaster')}, 0.9, 0.9, 0.9);`,
+  roof: `sPick = vec4(${L('kawara')}, 1.0, 1.0, 0.6);`,
+  tin: `sPick = vec4(${L('tin')}, 0.95, 1.0, 1.0);`,
+};
+/** 模型の材質（形にそった UV を metreUV で作ってある） */
+const MODEL = { kawara: [1, 1, 0.6], plaster: [0.8, 0.8, 0.8], yakisugi: [1, 1, 0.7], wood: [0.8, 0.8, 0.5], granite: [0.8, 0.9, 0.6], concrete: [0.8, 0.7, 0.6] };
+
+/**
+ * 建物・小物の質感。kind は 'auto' | 'wall' | 'roof' | 'tin'、模型用の質感の名前（MODEL）、'metal'（絵なしの金属）。
+ * opts はこれまでの材質の指定（ほかの絵では、これだけがそのまま使われる）
+ */
+export function skin(kind, opts = {}) {
+  if (!ONOMICHI) return litMaterial(opts);
+  if (kind === 'metal') return litMaterial({ ...opts, plain: true, roughness: 0.42, metalness: 0.65 });
+  const m = litMaterial({ ...opts, plain: true });
+  dropMap(m);
+  m.userData.skin = kind;   // 同じ質感・同じ色どうしは、まとめて描ける（town.js の _mergeStatic）
+  const model = MODEL[kind], roof = kind === 'roof';
+  const main = `vec3 sSeed = vec3(0.0);
+      #ifdef USE_INSTANCING
+        sSize = vec3(length(sMat[0].xyz), length(sMat[1].xyz), length(sMat[2].xyz));
+        sSeed = sMat[3].xyz;
+        ${roof ? '' : 'sP = position * sSize + fract(sSeed.zxz * 0.37) * vec3(7.0, 0.0, 7.0); sN = normal;'}
+      #endif
+      ${model ? `sPick = vec4(${LAYER[kind]}.0, ${model.map((v) => v.toFixed(2)).join(', ')});` : PICKS[kind]}`;
+  // 屋根は、流れの向き（下りる方向）にそって瓦を並べる。ほかは面の向きごとに貼り、木目は長いほうへ流す
+  const place = model ? 'sUV = sLocal; sGX = dFdx(sUV); sGY = dFdy(sUV);' : roof ? `
+      vec2 sD = length(sN.xz) > 0.05 ? normalize(sN.xz) : vec2(0.0, 1.0);
+      vec2 sO = floor(sP.xz / 64.0) * 64.0;
+      mat3x2 sM = mat3x2(-sD.y, -sD.x / max(sN.y, 0.35), 0.0, 0.0, sD.x, -sD.y / max(sN.y, 0.35));
+      sUV = sM * (sP - vec3(sO.x, 0.0, sO.y)); sGX = sM * dFdx(sP); sGY = sM * dFdy(sP);` : `
+      vec3 sA = abs(sN);
+      int sF = sA.y > max(sA.x, sA.z) ? 1 : sA.x > sA.z ? 0 : 2;
+      vec3 sX = dFdx(sP), sY = dFdy(sP);
+      sUV = sF == 1 ? sP.xz : sF == 0 ? sP.zy : sP.xy; sGX = sF == 1 ? sX.xz : sF == 0 ? sX.zy : sX.xy; sGY = sF == 1 ? sY.xz : sF == 0 ? sY.zy : sY.xy;
+      vec2 sS = sF == 1 ? sSize.xz : sF == 0 ? sSize.zy : sSize.xy;
+      if (sL == ${L('wood')} && sS.x > sS.y) { sUV = sUV.yx; sGX = sGX.yx; sGY = sGY.yx; }`;
+  return inject(m, `skin|${kind}`, {}, { head: PICK_HEAD, main }, { main: `
+      sL = floor(sPick.x + 0.5); sBump = sPick.z; sMixK = sPick.y;
+      ${place}
+      float sW = 1.0 / sWide[int(sL)];
+      sUV *= sW; sGX *= sW; sGY *= sW;
+      diffuseColor.rgb *= mix(vec3(1.0), sTex(sL, sPick.w), sPick.y);` });
+}
+
+/**
+ * 模型の形に、1 = 1m の UV をつける（頂点の位置は変えない）。三角形ごとに、面の向きから貼る面を決め、
+ * 板や柱は長いほうへ木目が流れるよう、いちばん長い辺の向きを縦（v）にする。瓦は、流れの向きを縦にする
+ */
+export function metreUV(geo, kind) {
+  if (!ONOMICHI || !MODEL[kind]) return geo;
+  const g = geo.index ? geo.toNonIndexed() : geo, p = g.attributes.position, uv = new Float32Array(p.count * 2);
+  const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], n = new THREE.Vector3(), e = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 3) {
+    for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, i + k);
+    n.copy(v[1]).sub(v[0]).cross(e.copy(v[2]).sub(v[0])).normalize();
+    const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
+    let f;
+    if (kind === 'kawara') {
+      const down = ax > az, s = 1 / Math.max(0.35, Math.hypot(down ? n.x : n.z, n.y) ? Math.min(1, ay / Math.hypot(down ? n.x : n.z, n.y)) : 1);
+      f = down ? (q) => [q.z, -q.x * Math.sign(n.x || 1) * s] : (q) => [q.x, -q.z * Math.sign(n.z || 1) * s];
+    } else {
+      f = ay > Math.max(ax, az) ? (q) => [q.x, q.z] : ax > az ? (q) => [q.z, q.y] : (q) => [q.x, q.y];
+      if (kind === 'wood') {
+        const [a, b, c] = v.map(f), w = Math.max(a[0], b[0], c[0]) - Math.min(a[0], b[0], c[0]), h = Math.max(a[1], b[1], c[1]) - Math.min(a[1], b[1], c[1]);
+        if (w > h) { const h0 = f; f = (q) => h0(q).reverse(); }
+      }
+    }
+    for (let k = 0; k < 3; k++) { const [a, b] = f(v[k]); uv[(i + k) * 2] = a; uv[(i + k) * 2 + 1] = b; }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
+// ---------- 猫の毛並み ----------
+const FUR = { layers: 10, near: 3.2 };
+/**
+ * 毛並み：体の形のまま、うすい層を10枚重ねて、毛先ほどまばらにする（柄と色は、もとの材質のまま）。
+ * 重いので、近くの猫だけに出す（furNear）。parts = [[mesh, 毛の長さ m, 顔か], …]
+ */
+export function addFur(parts) {
+  if (!ONOMICHI) return null;
+  const mats = new Map(), shells = [], one = new THREE.Matrix4();
+  for (const [mesh, len, face = false] of parts) {
+    const key = mesh.material.uuid + len + face;
+    if (!mats.has(key)) {
+      const m = mesh.material.clone();
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.uLen = { value: len };
+        sh.vertexShader = 'uniform float uLen;\nvarying float vH;\nvarying vec3 vQ;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+          vH = (float(gl_InstanceID) + 1.0) / ${FUR.layers}.0; vQ = position;
+          float fLen = uLen;
+          ${face ? 'fLen *= smoothstep(0.017, 0.032, length(vec3(abs(position.x) - 0.03, position.y - 0.005, (position.z - 0.05) * 0.5))) * smoothstep(0.014, 0.03, length(position - vec3(0.0, -0.022, 0.066)));' : ''}
+          transformed += normalize(normal + vec3(0.0, -0.45, -0.35) * vH) * vH * fLen;`);
+        sh.fragmentShader = `varying float vH;\nvarying vec3 vQ;
+          float fHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }\n` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+          if (fHash(floor(vQ * 620.0)) < vH * 0.93 + 0.04) discard;
+          diffuseColor.rgb *= mix(0.82, 1.1, vH) * (0.88 + 0.24 * fHash(floor(vQ * 160.0)));`);
+      };
+      m.customProgramCacheKey = () => 'fur' + (face ? 1 : 0);
+      mats.set(key, m);
+    }
+    const shell = new THREE.InstancedMesh(mesh.geometry, mats.get(key), FUR.layers);
+    for (let i = 0; i < FUR.layers; i++) shell.setMatrixAt(i, one);
+    shell.frustumCulled = false;
+    shell.receiveShadow = mesh.receiveShadow;   // 影の受けかたは体に合わせる（違うと、毛だけ暗くなって地肌が点々と光る）
+    shell.visible = false;
+    shell.raycast = () => {};
+    mesh.add(shell);
+    shells.push(shell);
+  }
+  return shells;
+}
+const furAt = new THREE.Vector3();
+/** 毛並みを出すか（カメラから近い猫だけ） */
+export function furNear(shells, root, camera) {
+  if (!shells) return;
+  const on = root.getWorldPosition(furAt).distanceTo(camera.position) < FUR.near;
+  if (shells.on !== on) { shells.on = on; for (const s of shells) s.visible = on; }
 }

@@ -2,7 +2,7 @@
 // 道は地形に沿う帯、急な小径は石段と石垣、商店街（本通り）はアーケードと店先、
 // 線路と踏切、電車、千光寺山ロープウェイ、天寧寺の三重塔、艮神社、渡船のりば。
 import * as THREE from 'three';
-import { litMaterial, surf } from './lookMaterials.js';
+import { litMaterial, surf, skin, metreUV } from './lookMaterials.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, glowTexture, seededRandom, speckle } from './util.js';
 import { quality } from './quality.js';
@@ -322,6 +322,12 @@ function pavingTexture(kind) {
 }
 // 石垣の UV は、横 1.5m・縦 1m で1。質感の1枚（2.6m）に合わせる
 const STONE_WALL = { by: 'uv', tile: [1.5 / 2.6, 1 / 2.6], tone: 0.35, bump: 1.3 };
+// 模型（assets/models）の材質の名前 → 質感
+const MODEL_SKINS = [
+  [/^(tile|tile_dark|roof|ridge)/, 'kawara'], [/^(plaster|wall|body)/, 'plaster'], [/^(cedar)/, 'yakisugi'],
+  [/^(wood|under|bark|lattice|frame|fence|shu|vermilion)/, 'wood'], [/^(stone|joint)/, 'granite'], [/^(conc)/, 'concrete'],
+  [/^(bronze|steel|copper|sash|rail|hanger)/, 'metal'],
+];
 const groundUV = (pts, m = 4) => pts.flatMap((p) => [p[0] / m, p[2] / m]);
 
 /** 自転車（長さ1.75m、前が +X）。枠は白（並べるときの色が乗る）、タイヤ・サドルは黒、前かごと泥よけは灰色 */
@@ -432,7 +438,7 @@ export class Town {
     (this.gondolas || []).forEach((g) => skip.add(g.g));
     (this.train?.cars || []).forEach((c) => skip.add(c));
     // 同じ見た目の素材は1つにまとめる（毎フレーム変わる素材はのぞく）
-    const sig = (m) => [m.type, m.color?.getHex(), m.emissive?.getHex(), m.emissiveIntensity, m.map?.uuid, m.emissiveMap?.uuid, m.vertexColors, m.side, m.transparent, m.opacity, m.depthWrite, m.flatShading, m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits, !!m.onBeforeCompile && m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ? m.uuid : 0].join('|');
+    const sig = (m) => [m.type, m.color?.getHex(), m.emissive?.getHex(), m.emissiveIntensity, m.map?.uuid, m.emissiveMap?.uuid, m.vertexColors, m.side, m.transparent, m.opacity, m.depthWrite, m.flatShading, m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits, m.roughness, m.metalness, m.envMapIntensity, m.userData.skin ?? (!!m.onBeforeCompile && m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ? m.uuid : 0)].join('|');
     // 踏切の灯のレンズは1つずつ点滅するので、それぞれの素材のまま（同じ素材どうしでもまとめない）
     const lensMats = new Set();
     (this.crossings || []).forEach((c) => c.lights?.forEach((l) => l.userData.lens && lensMats.add(l.userData.lens)));
@@ -510,8 +516,8 @@ export class Town {
   /** 遠くの小物を隠す（カメラの位置から。数フレームに1回で十分） */
   cullDetails(cam) {
     // 坂の家の屋根：近くのまとまりは細かい屋根、遠くは軽い三角柱
-    if (this.houseLOD) for (const L of this.houseLOD) {
-      const near = Math.hypot(cam.x - L.x, cam.z - L.z) - L.r < 110;
+    for (const L of [...(this.houseLOD || []), ...(this.stairLOD || [])]) {
+      const near = Math.hypot(cam.x - L.x, cam.z - L.z) - L.r < (L.d || 110);
       if (L.near[0].visible !== near) { for (const m of L.near) m.visible = near; L.far.visible = !near; }
     }
     if (!this.detailMeshes) return;
@@ -859,13 +865,12 @@ export class Town {
           }
         }
         speckle(g, w, h, 2500, 0.1, r);
-      } else if (kind === 'granite') {
+      } else if (kind === 'granite' || kind === 'slab') {
         // 石段の踏み面：御影石の細かい粒
         g.fillStyle = '#cfcac0';
         g.fillRect(0, 0, w, h);
         speckle(g, w, h, 6000, 0.22, r);
-        g.fillStyle = 'rgba(60,56,50,0.25)';
-        g.fillRect(0, 0, w, 6);
+        if (kind === 'granite') { g.fillStyle = 'rgba(60,56,50,0.25)'; g.fillRect(0, 0, w, 6); }
       } else {
         // 石畳・石段の小径：割り石と目地（u=0..1 が道の幅、両端に縁石）
         g.fillStyle = '#6d675e';
@@ -908,11 +913,13 @@ export class Town {
       const across = Math.max(1, Math.ceil(road.width / 2.2));
       const s = samplePath(road.pts, 1.25);
       const uMax = road.surface === 'tile' ? road.width / 2 : 1;
+      const stairs = road.surface === 'stone' ? this._stairRuns(road) : null;   // 石段になるところ（下から三角の切れはしが出ないよう、敷かない）
       let v = 0;
       for (let i = 0; i < s.length - 1; i++) {
         const a = s[i], b = s[i + 1];
         const L = Math.hypot(b.x - a.x, b.z - a.z);
         const v1 = v + L / vScale[road.surface];
+        if (stairs?.covers(a, b)) { v = v1; continue; }
         const na = { x: -Math.sin(a.angle), z: Math.cos(a.angle) }, nb = { x: -Math.sin(b.angle), z: Math.cos(b.angle) };
         for (let k = 0; k < across; k++) {
           const o0 = -hw + (road.width * k) / across, o1 = -hw + (road.width * (k + 1)) / across;
@@ -932,22 +939,126 @@ export class Town {
   }
 
   /**
-   * 石段：蹴上げ約17cm ごとに水平な踏み面を置く本物の階段にする。
-   * 階段（steps）は全部、ふつうの小径でも勾配がしばらく急なところ（約1/6より急が3m以上）だけ段にする。
-   * 曲がり角では段を切って、踏み面が道からはみ出さないようにする。
-   * 道の両わきは、斜面の高いほうに石垣、低いほうが崖なら低い塀。高さはなめらかにつなぐ。
+   * 石段を組む。段は道のカーブにそって左右の縁がつながり（角が飛び出さない）、1段を2〜3枚の石で組んで、
+   * 石ごとに色・高さ・前の縁をほんの少しだけ不ぞろいにする（人が積んだ石段らしく）。踏み面の高さは当たり判定と同じ
    */
-  _steps() {
-    const RISE = 0.17;
-    const STEP = 0.1;
-    const treads = [], rails = [], lanterns = [];
-    const walls = new TriBatch();
-    this.stepLanterns = lanterns;
-    const r = this.r;
-    for (const road of ROADS) {
-      if (road.surface !== 'stone') continue;
-      const s = samplePath(road.pts, STEP);
-      if (s.length < 4) continue;
+  _stairMason() {
+    const q = seededRandom('stair-stones'), bins = new Map(), c = new THREE.Color(), joint = new THREE.Color();
+    const rnd = (k) => (q() - 0.5) * 2 * k;
+    const batch = (p) => { const k = Math.floor(p[0] / 80) + ',' + Math.floor(p[2] / 80); if (!bins.has(k)) bins.set(k, { near: new TriBatch(), far: new TriBatch() }); return bins.get(k); };
+    const M = 1 / 1.2;   // 石の絵1枚 = 1.2m
+    const flat = (a, b, e, f) => [a, b, e, f].flatMap((p) => [p[0] * M, p[2] * M]);
+    const wall = (a, b, e, f, w) => [0, a[1] * M, w * M, b[1] * M, w * M, e[1] * M, 0, f[1] * M];
+    return {
+      lay(s, flight, hw) {
+        if (!flight.length) return;
+        // 縁の向き：前後60cm でならす（曲がり角で、縁が重なったり開いたりしないように）
+        const R = 6, N = s.map((_, i) => {
+          let x = 0, z = 0;
+          for (let k = Math.max(0, i - R); k <= Math.min(s.length - 1, i + R); k++) { x -= Math.sin(s[k].angle); z += Math.cos(s[k].angle); }
+          const l = Math.hypot(x, z) || 1;
+          return [x / l, z / l];
+        });
+        const edge = (o) => {
+          const e = s.map((p, i) => [p.x + N[i][0] * o, p.z + N[i][1] * o]);
+          for (let i = 1; i < e.length; i++) {   // 内まわりで縁が後もどりしないように
+            const dx = e[i][0] - e[i - 1][0], dz = e[i][1] - e[i - 1][1];
+            if (dx * N[i][1] - dz * N[i][0] < 0) e[i] = e[i - 1];
+          }
+          return e;
+        };
+        flight.forEach((f, n) => { const p = flight[n - 1]; if (p && f.i0 > p.i1 && f.i0 - p.i1 <= 2) f.i0 = p.i1; });   // 短すぎて段にしなかった切れめをつなぐ
+        const L = edge(-hw), Rt = edge(hw);
+        const at = (i, u, y, push = 0) => [L[i][0] + (Rt[i][0] - L[i][0]) * u + N[i][1] * push, y, L[i][1] + (Rt[i][1] - L[i][1]) * u - N[i][0] * push];
+        flight.forEach((f, n) => {
+          const prev = flight[n - 1]?.i1 === f.i0 ? flight[n - 1].top : -Infinity, next = flight[n + 1]?.i0 === f.i1 ? flight[n + 1].top : -Infinity;
+          const { near: tb, far } = batch([s[f.i0].x, 0, s[f.i0].z]), y = f.top;
+          const len = Math.hypot(s[f.i1].x - s[f.i0].x, s[f.i1].z - s[f.i0].z);
+          const rows = Math.max(1, Math.round(len / 0.75));
+          const col = (k) => { const v = f.v * (1 + rnd(k)); return c.setRGB(v, v * (0.97 + rnd(0.012)), v * (0.9 + rnd(0.025))); };
+          joint.setRGB(f.v * 0.36, f.v * 0.34, f.v * 0.3);
+          {
+            // 遠くから見る形：1段を、上の面・前の面・両わきだけにする
+            const A = [at(f.i0, 0, y), at(f.i0, 1, y), at(f.i1, 1, y), at(f.i1, 0, y)], C = c.setRGB(f.v, f.v * 0.97, f.v * 0.9);
+            far.quad(...A, C, flat(...A));
+            for (const [i0, i1, k, w] of [[0, 1, prev < y - 0.02, hw * 2], [3, 2, next < y - 0.02, hw * 2], [0, 3, true, len], [1, 2, true, len]]) if (k) {
+              const P = [[A[i0][0], y - 0.6, A[i0][2]], [A[i1][0], y - 0.6, A[i1][2]], A[i1], A[i0]];
+              far.quad(...P, C, wall(...P, w));
+            }
+          }
+          const I = (k) => Math.round(f.i0 + ((f.i1 - f.i0) * k) / rows);
+          for (let k = 0; k < rows; k++) {
+            const a = I(k), b = I(k + 1);
+            if (b <= a) continue;
+            // 目地と、両わきの面（低いほうの地面まで）
+            const J = [at(a, 0, y - 0.018), at(a, 1, y - 0.018), at(b, 1, y - 0.018), at(b, 0, y - 0.018)];
+            tb.quad(...J, joint, flat(...J));
+            for (const u of [0, 1]) {
+              const p0 = at(a, u, y - 0.004), p1 = at(b, u, y - 0.004);
+              const g0 = [p0[0], Math.min(y - 0.6, groundY(p0[0], p0[2]) - 0.15), p0[2]], g1 = [p1[0], Math.min(y - 0.6, groundY(p1[0], p1[2]) - 0.15), p1[2]];
+              const P = u ? [g1, g0, p0, p1] : [g0, g1, p1, p0];
+              tb.quad(...P, col(0.05), wall(...P, len / rows));
+            }
+            const front = k === 0 && prev < y - 0.02, back = k === rows - 1 && next < y - 0.02;
+            // 石のすき間の奥（目地）：向こうの草が透けないように
+            for (const [on, i, low] of [[front, a, prev], [back, b, next]]) if (on) {
+              const yl = Number.isFinite(low) ? low - 0.03 : y - 0.6, P = [at(i, 0, yl), at(i, 1, yl), at(i, 1, y - 0.018), at(i, 0, y - 0.018)];
+              tb.quad(...P, joint, wall(...P, hw * 2));
+            }
+            const stones = hw > 0.8 ? 2 + Math.floor(q() * 2) : 2, cuts = [0];
+            for (let m = 1; m < stones; m++) cuts.push((m + rnd(0.22)) / stones);
+            cuts.push(1);
+            const gap = 0.007 / (hw * 2);
+            for (let m = 0; m < stones; m++) {
+              const u0 = cuts[m] + (m ? gap : 0), u1 = cuts[m + 1] - (m < stones - 1 ? gap : 0);
+              const h = y - q() * 0.009, tilt = rnd(0.004), B = 0.022, w0 = 0.012 + q() * 0.016, w1 = 0.012 + q() * 0.016;
+              const cs = col(0.09).clone(), ce = cs.clone().multiplyScalar(1.12);
+              // 上の面。見えている側の縁は、角を落として少し前へ出す
+              const T = [at(a, u0, h, front ? w0 - B : rows > 1 && k ? 0.006 : 0), at(a, u1, h + tilt, front ? w1 - B : rows > 1 && k ? 0.006 : 0), at(b, u1, h + tilt, back ? B - w1 : 0), at(b, u0, h, back ? B - w0 : 0)];
+              tb.quad(...T, cs, flat(...T));
+              const face = (i, sgn, low) => {
+                const e0 = at(i, u0, h - B * 0.8, sgn * w0), e1 = at(i, u1, h + tilt - B * 0.8, sgn * w1);
+                const t0 = sgn < 0 ? T[3] : T[0], t1 = sgn < 0 ? T[2] : T[1], yl = Number.isFinite(low) ? low - 0.03 : y - 0.6;
+                const d0 = at(i, u0, yl, sgn * 0.004), d1 = at(i, u1, yl, sgn * 0.004), W = (u1 - u0) * hw * 2;
+                const put = (p, cc) => { const o = sgn > 0 ? [p[1], p[0], p[3], p[2]] : p; tb.quad(...o, cc, wall(...o, W)); };
+                put([e1, e0, t0, t1], ce);
+                put([d1, d0, e0, e1], cs);
+              };
+              if (front) face(a, 1, prev);
+              if (back) face(b, -1, next);
+            }
+          }
+        });
+      },
+      /** 近くは石を1つずつ組んだ形、遠くは簡単な形。切りかえは cullDetails で（坂の家の屋根と同じしくみ） */
+      finish: (group, mat) => {
+        mat.side = THREE.DoubleSide;
+        this.stairLOD = [];
+        for (const b of bins.values()) {
+          const [near, far] = [b.near, b.far].map((tb) => {
+            const m = new THREE.Mesh(tb.build(), mat);
+            m.castShadow = m.receiveShadow = true;
+            m.userData.noMerge = true;
+            m.name = 'stairs';
+            group.add(m);
+            return m;
+          });
+          near.geometry.computeBoundingSphere();
+          const { center, radius } = near.geometry.boundingSphere;
+          far.visible = false;
+          this.stairLOD.push({ near: [near], far, x: center.x, z: center.z, r: radius, d: 45 });
+        }
+      },
+    };
+  }
+
+  /** 石の小径のうち、石段にするところ（10cm きざみの点ごと） */
+  _stairRuns(road) {
+    this._stairCache ||= new Map();
+    if (this._stairCache.has(road)) return this._stairCache.get(road);
+    const STEP = 0.1, s = samplePath(road.pts, STEP);
+    let run = null;
+    if (s.length >= 4) {
       const H = s.map((p) => groundY(p.x, p.z));
       // 横に傾いた道でも踏み面が埋もれないよう、両端の高さも見る
       const hw = road.width / 2 - 0.05;
@@ -969,6 +1080,43 @@ export class Town {
           i = j;
         }
       }
+      // 段の列：つづいて急な点を、2点以上もつもの
+      const on = steep.map((v, i) => v && ((steep[i - 1] ?? false) || (steep[i + 1] ?? false)));
+      run = { s, H, Hx, steep, covers: (a, b) => {
+        let any = false;
+        for (let i = 0; i < s.length; i++) {
+          const dx = b.x - a.x, dz = b.z - a.z, t = ((s[i].x - a.x) * dx + (s[i].z - a.z) * dz) / Math.max(1e-6, dx * dx + dz * dz);
+          if (t < -0.05 || t > 1.05 || Math.hypot(s[i].x - a.x - dx * t, s[i].z - a.z - dz * t) > 0.06) continue;
+          any = true;
+          if (!on[i]) return false;
+        }
+        return any;
+      } };
+    }
+    this._stairCache.set(road, run);
+    return run;
+  }
+
+  /**
+   * 石段：蹴上げ約17cm ごとに水平な踏み面を置く本物の階段にする。
+   * 階段（steps）は全部、ふつうの小径でも勾配がしばらく急なところ（約1/6より急が3m以上）だけ段にする。
+   * 曲がり角では段を切って、踏み面が道からはみ出さないようにする。
+   * 道の両わきは、斜面の高いほうに石垣、低いほうが崖なら低い塀。高さはなめらかにつなぐ。
+   */
+  _steps() {
+    const RISE = 0.17;
+    const STEP = 0.1;
+    const stairs = this._stairMason(), rails = [], lanterns = [];
+    const walls = new TriBatch();
+    this.stepLanterns = lanterns;
+    const r = this.r;
+    for (const road of ROADS) {
+      if (road.surface !== 'stone') continue;
+      const s = samplePath(road.pts, STEP);
+      const run = this._stairRuns(road);
+      if (!run) continue;
+      const { H, Hx, steep } = run;
+      const flight = [];
       let start = -1, base = 0, flights = 0;
       const flush = (i0, i1) => {
         if (i1 - i0 < 2) return;
@@ -978,8 +1126,7 @@ export class Town {
         const len = Math.hypot(b.x - a.x, b.z - a.z);
         const v = 0.43 + r() * 0.05;
         const ang = Math.atan2(b.z - a.z, b.x - a.x);
-        treads.push({ x: (a.x + b.x) / 2, y: top + 0.03 - 0.3, z: (a.z + b.z) / 2, sx: len + 0.02, sy: 0.6, sz: road.width - 0.1, ry: -ang,
-          color: new THREE.Color(v, v * 0.97, v * 0.9) });
+        flight.push({ i0, i1, top: top + 0.03, v });
         addTread((a.x + b.x) / 2, (a.z + b.z) / 2, len + 0.02, road.width - 0.1, ang, top + 0.03);
         flights++;
       };
@@ -993,6 +1140,7 @@ export class Town {
         if (Math.abs(H[i] - base) >= RISE || turn(start, i) > 0.2 || (i - start) * STEP > 3) { flush(start, i); start = i; base = H[i]; }
       }
       if (start >= 0) flush(start, s.length - 1);
+      stairs.lay(s, flight, road.width / 2);
 
       // 石段の端の小さな石灯籠（間隔をあけて、片側ずつ交互に）
       if (flights && (road.kind === 'steps' || flights > 12)) {
@@ -1057,10 +1205,10 @@ export class Town {
           walls.quad(A0, B0, Bm, Am, moss, uv(A0, B0, Bm, Am));
           walls.quad(Am, Bm, B1, A1, face, uv(Am, Bm, B1, A1));
           walls.quad(A1, B1, B2, A2, r() < 0.3 ? capMoss : cap, [ua, 0, ub, 0, ub, 0.3, ua, 0.3]);
-          walls.quad(A2, B2, B3, A3, face);
+          walls.quad(A2, B2, B3, A3, face, uv(A2, B2, B3, A3));
           // 途切れるところは端をふさぐ
-          if (i === 0 || tops[i - 1] === null) walls.quad(A0, A1, A2, A3, face);
-          if (i === pts.length - 2 || tops[i + 2] === null) walls.quad(B0, B3, B2, B1, face);
+          if (i === 0 || tops[i - 1] === null) walls.quad(A0, A1, A2, A3, face, [0, A0[1], 0, A1[1], T * U, A2[1], T * U, A3[1]]);
+          if (i === pts.length - 2 || tops[i + 2] === null) walls.quad(B0, B3, B2, B1, face, [0, B0[1], T * U, B3[1], T * U, B2[1], 0, B1[1]]);
         }
       }
 
@@ -1077,7 +1225,7 @@ export class Town {
         });
       }
     }
-    this.group.add(instancedChunks(treads, surf('granite', { map: this._texture('granite') }, { by: 'box', tone: 0.7, sky: 0.7 })));
+    stairs.finish(this.group, surf('granite', { vertexColors: true, map: this._texture('slab') }, { tone: 0.7, sky: 0.7 }));
     const wm = new THREE.Mesh(walls.build(), surf('stonewall', { vertexColors: true, side: THREE.DoubleSide, map: this._texture('wall') }, STONE_WALL));
     wm.receiveShadow = true;
     wm.castShadow = true;
@@ -1462,7 +1610,7 @@ export class Town {
         g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(0, 0, w, 3);
       }, { srgb: true });
       tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
-      const rm = new THREE.Mesh(roofTb.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, map: tile }));
+      const rm = new THREE.Mesh(roofTb.build(), skin('roof', { color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: tile }));
       rm.castShadow = rm.receiveShadow = true;
       this.group.add(rm);
     }
@@ -1480,7 +1628,7 @@ export class Town {
     wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
     this.wallTex = wallTex;
     for (const batch of [tbTown, tbStation]) {
-      const mesh = new THREE.Mesh(batch.build(), lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide, map: wallTex }));
+      const mesh = new THREE.Mesh(batch.build(), skin('wall', { color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: wallTex }));
       mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh);
       if (batch === tbStation) this.stationSimple = mesh;
@@ -1652,7 +1800,7 @@ export class Town {
 
   _houseRoofLOD(binList) {
     const geos = { gable: this._houseRoofGeo('gable'), hip: this._houseRoofGeo('hip') };
-    const roofMat = lam(0xffffff, { vertexColors: true });
+    const roofMat = skin('roof', { color: 0xffffff, vertexColors: true });
     const hisaGeo = new THREE.BoxGeometry(1, 0.08, 1);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color(), v = new THREE.Vector3(), s = new THREE.Vector3();
     this.houseLOD = [];
@@ -2430,7 +2578,7 @@ export class Town {
       }
     }
     const tinTex = arcadeTinTexture(), shutterTex = this.shutterTex;
-    const roof = new THREE.Mesh(roofTb.build(), lam(0xffffff, { vertexColors: true, map: tinTex, side: THREE.DoubleSide }));
+    const roof = new THREE.Mesh(roofTb.build(), skin('tin', { color: 0xffffff, vertexColors: true, map: tinTex, side: THREE.DoubleSide }));
     roof.castShadow = roof.receiveShadow = true;
     this.group.add(roof);
     // 明かり取り：昼は空の光でほんのり白く光る
@@ -2454,7 +2602,7 @@ export class Town {
     this.group.add(instancedBoxes(pipes, lam(0xffffff), { receive: false, geo: new THREE.CylinderGeometry(0.07, 0.07, 1, 8) }));
     this.group.add(instancedBoxes(pots, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.5, 0.38, 1, 10) }));
     this.group.add(this._leafy(plants, 'ball', { detail: 90 }));
-    this.group.add(new THREE.Mesh(tin.build(), lam(0xffffff, { vertexColors: true, map: tinTex })));
+    this.group.add(new THREE.Mesh(tin.build(), skin('tin', { color: 0xffffff, vertexColors: true, map: tinTex })));
     this.group.add(new THREE.Mesh(shutters.build(), lam(0xffffff, { vertexColors: true, map: shutterTex })));
     // 店の中は電灯で明るいので、日陰のアーケードでも少し光って見える
     this.group.add(new THREE.Mesh(glassDay.build(), shopGlass(lam(0xffffff, { vertexColors: true, map: interior.tex, emissive: 0xffffff, emissiveIntensity: 0.22 }), interior)));
@@ -2652,7 +2800,7 @@ export class Town {
       const wallC = sweets ? 0xf4efe6 : 0xd9c7a6, roofC = sweets ? 0x5a6470 : 0x6a4a34;
       const H = sweets ? 3.4 : 3.2;
       const base = floor - low + 0.2;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(4.6, H + base, 4), lam(wallC, { map: this.wallTex }));
+      const body = new THREE.Mesh(new THREE.BoxGeometry(4.6, H + base, 4), skin('wall', { color: wallC, map: this.wallTex }));
       body.position.set(0, (H - base) / 2, 0);
       body.castShadow = true; body.receiveShadow = true;
       g.add(body);
@@ -4075,6 +4223,7 @@ export class Town {
         const src = o.material;
         if (!mats.has(src)) mats.set(src, this._modelMaterial(src));
         o.material = mats.get(src);
+        o.geometry = metreUV(o.geometry, o.material.userData.skin);
         o.castShadow = !o.material.transparent;
         o.receiveShadow = true;
       });
@@ -4124,7 +4273,8 @@ export class Town {
       return m;
     }
     if (/gold/.test(n)) return lam(color, { emissive: 0x2a2208 });
-    return lam(color);
+    const kind = MODEL_SKINS.find(([re]) => re.test(n))?.[1];
+    return kind ? skin(kind, { color }) : lam(color);
   }
 
   /** 三重塔のまわり：玉砂利、石の玉垣、参道の石灯籠、塔を囲む桜と松（尾道の、塔と桜の眺め） */
