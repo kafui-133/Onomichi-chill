@@ -233,10 +233,17 @@
   <div id="map-view" class="modal hidden">
     <div class="map-inner">
       <p class="album-title">尾道の地図</p>
-      <div id="map-scroll"><canvas id="map-canvas" aria-label="尾道の地図。名所の印を押すとそこへ移動します"></canvas></div>
+      <div class="map-frame">
+        <div id="map-scroll"><canvas id="map-canvas" aria-label="尾道の地図。印や道を押すと、そこへ行くか、お気に入りに登録できます"></canvas></div>
+        <div class="map-zoom"><button id="map-in" aria-label="地図を大きく">＋</button><button id="map-out" aria-label="地図を小さく">−</button></div>
+        <div id="map-pick" aria-live="polite"></div>
+      </div>
+      <div class="map-side">
+      <div id="map-tabs" role="tablist"></div>
       <div id="map-list"></div>
-      <p class="map-note">位置関係は実際の尾道をもとに簡略化しています。印か名前を押すと、そこへ歩いていきます。</p>
-      <button id="map-close">とじる</button>
+      <p class="map-note">名前を押すと、そこへ飛びます。地図の印や道も選べます。位置関係は実際の尾道をもとに簡略化しています。</p>
+      <div class="map-foot"><button id="map-here">★ いまいる場所を登録</button><button id="map-close">とじる</button></div>
+      </div>
     </div>
   </div>
 

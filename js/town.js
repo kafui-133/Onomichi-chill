@@ -84,7 +84,34 @@ const MODEL_FITS = (() => {
   return out;
 })();
 
+/** 寺の本堂の正面（名前 → { x, z, nx, nz, y }）。地図から飛んだとき、正面が見える道に立つために使う */
+export const TEMPLE_FRONTS = new Map();
+/** 寺の山門（名前 → { x, z, nx, nz }） */
+export const TEMPLE_GATES = new Map();
+/** 寺の名の石標（名前 → { x, z }） */
+export const TEMPLE_SIGNS = new Map();
 const SMALL_SHRINES = ['住吉神社', '吉備津彦神社'];
+/** 御袖天満宮の石段：下の道のどこから、どちらへ、どれだけ上るか */
+const TENMAN = (() => {
+  const tm = POIS.find((q) => q.n === '御袖天満宮');
+  if (!tm) return null;
+  const gTm = groundY(tm.x, tm.z);
+  let n = null;
+  for (const road of ROADS) for (const [x, z] of road.pts) {
+    const d = Math.hypot(x - tm.x, z - tm.z);
+    if (d >= 80 || groundY(x, z) >= gTm - 4 || (road.surface === 'stone' && road.kind !== 'steps')) continue;
+    // 地図にある建物をつきぬけない道をえらぶ
+    let cost = d;
+    for (let e = 2; e < d - 4; e += 1.5) for (const v of [-2.2, 0, 2.2]) if (inBuilding(x + (tm.x - x) / d * e - (tm.z - z) / d * v, z + (tm.z - z) / d * e + (tm.x - x) / d * v)) cost += 12;
+    if (!n || cost < n.cost) n = { d, cost, bx: x, bz: z };
+  }
+  return n && { bx: n.bx, bz: n.bz, dx: (tm.x - n.bx) / n.d, dz: (tm.z - n.bz) / n.d, run: Math.max(8, n.d - 7) };
+})();
+/** 御袖天満宮の石段と境内にかかる草木を、のぞく（木の並びを決める乱数は動かさない） */
+const clearTenman = (list) => (TENMAN ? list.filter((o) => {
+  const { bx, bz, dx, dz, run } = TENMAN, u = (o.x - bx) * dx + (o.z - bz) * dz, v = Math.abs((o.x - bx) * -dz + (o.z - bz) * dx);
+  return u < 0 || u > run + 14 || v > (u > run - 1.5 ? 7.6 : 2.9);
+}) : list);
 const JODOJI = POIS.find((q) => q.n === '浄土寺') || null;
 // 名所の境内：まわりを埋める家や木を置かず、OpenStreetMap の小さな建物（境内のお堂など）も模型にまかせる
 const PRECINCTS = [
@@ -444,6 +471,7 @@ export class Town {
     this._landmarks();
     this._moreSights();
     this._koji();
+    this._templeFronts();
     this._parks();
     this._piersAndBenches();
     this._nekoStones();
@@ -778,7 +806,7 @@ export class Town {
   /** たくさんの木を、140m ごとに分けて、近くは葉の房の多い樹冠、遠くは房の少ない樹冠で並べる（位置と大きさは同じ） */
   _treeChunks(list, key, lobes, cards, size, lo) {
     const near = this._foliageGeo(key, lobes, cards, size, lo), far = this._foliageGeo(key, lobes, cards, size, lo, true);
-    const g = instancedChunks(list, this.leafMat, { geo: near }, 140);
+    const g = instancedChunks(clearTenman(list), this.leafMat, { geo: near }, 140);
     for (const m of [...g.children]) {
       m.customDepthMaterial = this.leafDepth;
       m.computeBoundingSphere();
@@ -799,7 +827,7 @@ export class Town {
     const geo = kind === 'crown' ? this._fluffGeo('crown', [[0, 0, 0, 0.58, 1]], 10, 0.55, 0.58)
       : kind === 'bush' ? this._fluffGeo('bush', [[0, 0, 0, 0.5, 0]], 6, 0.5, 0.62)
         : this._fluffGeo('ball', [[0, 0, 0, 0.5, 0]], 4, 0.45, 0.66);
-    const grp = instancedChunks(list, this.leafMat, { ...opts, geo });
+    const grp = instancedChunks(clearTenman(list), this.leafMat, { ...opts, geo });
     grp.traverse((o) => { if (o.isInstancedMesh) o.customDepthMaterial = this.leafDepth; });
     return grp;
   }
@@ -1606,6 +1634,7 @@ export class Town {
       // ロープウェイ山麓駅の駅舎：板壁ではなく、模型の駅とそろいの白い塗り壁
       if (ONOMICHI && Math.hypot(pcx - ROPEWAY.base.x + 9, pcz - ROPEWAY.base.z) < 14 && area >= 80) { tb = tbBlock; wc.set('#e6e0d2'); }
       roofTile = templeHall ? new THREE.Color(['#353a42', '#3c4148', '#2f343b'][Math.floor(r() * 3)]) : roofTiles[Math.floor(r() * roofTiles.length)];
+      if (templeHall || /^おのみち(歴史博物館|映画資料館)$/.test(b.n || '')) (this.sightBlds ||= []).push({ poly, yMin, top, area, name: b.n || '', cx: pcx, cz: pcz, hall: templeHall });
       let wu = 0;
       for (let i = 0; i < poly.length; i++) {
         const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % poly.length];
@@ -1902,7 +1931,8 @@ export class Town {
         g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(0, 0, w, 3);
       }, { srgb: true });
       tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
-      const rm = new THREE.Mesh(roofTb.build(), skin('roof', { color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: tile }));
+      this.roofTileMat = skin('roof', { color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: tile });   // お堂や山門の屋根（_tiledRoof）にも使う
+      const rm = new THREE.Mesh(roofTb.build(), this.roofTileMat);
       rm.castShadow = rm.receiveShadow = true;
       this.group.add(rm);
     }
@@ -2210,7 +2240,7 @@ export class Town {
       }
     }
     for (const q of solid) addSolid(...q);
-    this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 90 }), this._leafy(hedge, 'ball', { detail: 90 }), this._leafy(crowns, 'crown', { detail: 220 }), instancedChunks(fronts, lam(0xffffff), { detail: 120 }), instancedChunks(tufts, this.grassMat, { detail: 45, cast: false, geo: this.grassGeo }));
+    this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 90 }), this._leafy(hedge, 'ball', { detail: 90 }), this._leafy(crowns, 'crown', { detail: 220 }), instancedChunks(fronts, lam(0xffffff), { detail: 120 }), instancedChunks(clearTenman(tufts), this.grassMat, { detail: 45, cast: false, geo: this.grassGeo }));
   }
 
   /**
@@ -2260,8 +2290,8 @@ export class Town {
       const A = M.along / 2, D = M.deep / 2;
       row(-A, -D, A, -D, 0, -1); row(-A, -D, -A, D * 0.9, -1, 0); row(A, -D, A, D * 0.9, 1, 0);
     }
-    this.group.add(instancedChunks(tufts, this.grassMat, { detail: 70, cast: false, receive: true, geo: this.grassGeo }), this._leafy(shrubs, 'ball', { detail: 110 }), this._leafy(crowns, 'crown', { detail: 260 }));
-    if (trunks.length) this.group.add(instancedChunks(trunks, this.barkMat, { detail: 260 }));
+    this.group.add(instancedChunks(clearTenman(tufts), this.grassMat, { detail: 70, cast: false, receive: true, geo: this.grassGeo }), this._leafy(shrubs, 'ball', { detail: 110 }), this._leafy(crowns, 'crown', { detail: 260 }));
+    if (trunks.length) this.group.add(instancedChunks(clearTenman(trunks), this.barkMat, { detail: 260 }));
     if (rocks.length) {
       // 角のある自然石：玉を、頂点ごとに少しずつへこませる（同じ位置の頂点は同じだけ動かす）
       const geo = new THREE.IcosahedronGeometry(0.7, 1), P = geo.attributes.position;
@@ -2607,7 +2637,7 @@ export class Town {
     if (cloth.length) this.group.add(instancedChunks(cloth, lam(0xffffff, { side: THREE.DoubleSide }), { detail: 80, receive: false }));
     if (heads.length) this.group.add(instancedChunks(heads, lam(0xffffff), { detail: 60, geo: new THREE.SphereGeometry(0.5, 10, 8) }));
     if (trunks.length) {
-      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
+      this.group.add(instancedChunks(clearTenman(trunks), this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
   }
@@ -2716,7 +2746,7 @@ export class Town {
     // 上の森と向島の木（far）は遠くからしか見ないので、軽い丸のまま（陰影だけ、なめらかに）
     const clumpGeo = this._fluffGeo('town-tree', TOWN_TREE, 12, 0.66, 0.55);
     const simpleGeo = this._fluffGeo('far-tree', [[0, 0, 0, 1, 0]], 0, 0, 0.62);
-    const leafy = (list, geo, opts = {}) => { const g = instancedChunks(list, this.leafMat, { ...opts, geo }); g.traverse((o) => { if (o.isInstancedMesh) o.customDepthMaterial = this.leafDepth; }); return g; };
+    const leafy = (list, geo, opts = {}) => { const g = instancedChunks(clearTenman(list), this.leafMat, { ...opts, geo }); g.traverse((o) => { if (o.isInstancedMesh) o.customDepthMaterial = this.leafDepth; }); return g; };
     const mat = lam(0xffffff);
     // 足した家の場所に立つ木は、とりのぞく
     if (this.moreHouses?.length) {
@@ -2746,7 +2776,7 @@ export class Town {
       g.traverse((o) => { if (o.isInstancedMesh) o.customDepthMaterial = this.needleDepth; });
       this.group.add(g);
     } else this.group.add(instancedChunks(pines, mat, { geo: pineGeo }));
-    this.group.add(instancedChunks(pines.map((p) => ({ x: p.x, y: p.y - p.sy * 1.6, z: p.z, sx: 0.12, sy: p.sy * 2.6, sz: 0.12, color: new THREE.Color(0x4a3a2c) })), this.barkMat, { geo: new THREE.CylinderGeometry(1, 1, 1, 6) }));
+    this.group.add(instancedChunks(clearTenman(pines).map((p) => ({ x: p.x, y: p.y - p.sy * 1.6, z: p.z, sx: 0.12, sy: p.sy * 2.6, sz: 0.12, color: new THREE.Color(0x4a3a2c) })), this.barkMat, { geo: new THREE.CylinderGeometry(1, 1, 1, 6) }));
     this.group.add(leafy(shrubs, this._fluffGeo('shrub', [[0, 0, 0, 0.8, 0], [0.45, -0.1, 0.2, 0.55, 0], [-0.4, -0.1, -0.25, 0.55, 0]], 6, 0.62, 0.6), { cast: false }));
   }
 
@@ -2869,7 +2899,7 @@ export class Town {
     grassGeo.setAttribute('uv', new THREE.Float32BufferAttribute(gu, 2));
     this.grassGeo = grassGeo;
     this.grassMat = ONOMICHI ? leafMaterial('tuft', 0.05) : lam(0xffffff, { map: grassTexture(), alphaTest: 0.4 });
-    if (tufts.length) this.group.add(instancedChunks(tufts, this.grassMat, { detail: 70, cast: false, receive: true, geo: grassGeo }, 60));
+    if (tufts.length) this.group.add(instancedChunks(clearTenman(tufts), this.grassMat, { detail: 70, cast: false, receive: true, geo: grassGeo }, 60));
     if (flowers.length) this.group.add(instancedChunks(flowers, lam(0xffffff), { detail: 50, cast: false, receive: false, geo: new THREE.IcosahedronGeometry(1, 0) }, 60));
   }
 
@@ -4310,6 +4340,7 @@ export class Town {
       this.group.add(pillar);
       stones.push({ x: sx, y: sy + 0.1, z: sz, sx: 0.7, sy: 0.2, sz: 0.7, ry: -ang, color: '#9a9488' });
       addSolid(sx, sz, 0.6, 0.6, -ang);
+      TEMPLE_SIGNS.set(t.name, { x: sx, z: sz });
       // 地図に堂がない寺：本堂を建てる（道にかからない場所に、坂の下へ向けて）
       if (!hasBuilding(t.x, t.z) && t.name !== '御袖天満宮' && t.name !== '浄土寺') {
         const fit = fitPlacement(t.x, t.z, [[-4.5, 4.5, -4, 4]], { maxShift: 14 });
@@ -4318,6 +4349,8 @@ export class Town {
           hall.position.set(fit.x, Math.min(...[[-4, -4], [4, -4], [-4, 4], [4, 4]].map(([a, b]) => terrainY(fit.x + a, fit.z + b))) - 0.2, fit.z);
           hall.rotation.y = fit.yaw;
           this._hallFront(hall, 7, 6);
+          this._porch(hall, 3, 0.5, t.name);
+          TEMPLE_FRONTS.set(t.name, { x: fit.x + Math.sin(fit.yaw) * 3, z: fit.z + Math.cos(fit.yaw) * 3, nx: Math.sin(fit.yaw), nz: Math.cos(fit.yaw), y: hall.position.y });
           this.group.add(hall);
           addSolid(fit.x, fit.z, 8, 7, -fit.yaw);
         }
@@ -4512,7 +4545,7 @@ export class Town {
     if (boxes.length) this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 80 }));
     if (rocks.length) this.group.add(instancedChunks(rocks, lam(0xffffff), { detail: 80, geo: new THREE.IcosahedronGeometry(0.6, 1) }));
     if (trunks.length) {
-      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
+      this.group.add(instancedChunks(clearTenman(trunks), this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
   }
@@ -4543,14 +4576,261 @@ export class Town {
     add(new THREE.BoxGeometry(w, h, d), wall, 0, 0.5 + h / 2, 0);
     add(new THREE.BoxGeometry(w + 0.02, h * 0.28, d + 0.02), plaster, 0, 0.5 + h * 0.84, 0);
     for (const x of [-w / 2, -w / 6, w / 6, w / 2]) add(new THREE.BoxGeometry(0.28, h, 0.28), 0x3a2a20, x, 0.5 + h / 2, d / 2 + 0.05);
-    const R = Math.hypot(w, d) / 2 + 1.6;
-    const rf = add(new THREE.ConeGeometry(R, h * 0.75, 4), roof, 0, 0.5 + h + h * 0.36, 0);
-    rf.rotation.y = Math.PI / 4;
-    rf.scale.set(1, 1, d / w);
-    const eave = add(new THREE.BoxGeometry(w + 2.4, 0.25, d + 2.4), roof, 0, 0.5 + h + 0.05, 0);
-    eave.castShadow = true;
-    add(new THREE.BoxGeometry(w * 0.5, 0.3, 0.3), roof, 0, 0.5 + h + h * 0.72, 0);   // 棟
+    const rf = this._tiledRoof(w, d, 1.35, h * 0.72, roof);
+    rf.position.y = 0.5 + h;
+    g.add(rf);
     return g;
+  }
+
+  /**
+   * 反りのある瓦屋根（寄棟）。w×d の建物に、eave だけ軒を出す。軒の高さが原点。棟は長いほうの向き。
+   * gable：切妻（山門・小屋根むけ。棟は X 向き）
+   */
+  _tiledRoof(w, d, eave, rh, color = 0x3c4148, gable = false) {
+    const tb = new TriBatch(), N = 6, M = 8, W = w / 2 + eave, D = d / 2 + eave;
+    const col = new THREE.Color(color), dark = new THREE.Color(0x2a201a), cap = col.clone().multiplyScalar(0.72), white = new THREE.Color(0xe9e4d8);
+    const long = gable || W >= D, rx = gable ? W : long ? Math.max(0.25, W - D) : 0.02, rz = gable || long ? 0.02 : Math.max(0.25, D - W);
+    // 面の上の点：s=軒にそって -1〜1、t=軒 0 〜 棟 1。軒に近いほどゆるく、隅は少し反り上がる
+    const lift = Math.min(0.34, eave * 0.24);
+    const P = (side, q, t) => {
+      const X = side < 2 ? q * (W + (rx - W) * t) : (side === 2 ? 1 : -1) * (W + (rx - W) * t);
+      const Z = side < 2 ? (side ? -1 : 1) * (D + (rz - D) * t) : q * (D + (rz - D) * t);
+      return [X, rh * (0.62 * t + 0.38 * t * t) + lift * Math.abs(q) ** 4 * (1 - t) ** 2, Z];
+    };
+    for (let side = 0; side < (gable ? 2 : 4); side++) {
+      const half = side < 2 ? W : D, top = side < 2 ? rx : rz, run = Math.hypot(side < 2 ? D - rz : W - rx, rh);
+      for (let i = 0; i < M; i++) {
+        const a = i / M * 2 - 1, b = (i + 1) / M * 2 - 1;
+        for (let k = 0; k < N; k++) {
+          const t0 = k / N, t1 = (k + 1) / N, u = (q, t) => q * (half + (top - half) * t) / 2;
+          tb.quad(P(side, a, t0), P(side, b, t0), P(side, b, t1), P(side, a, t1), col, [u(a, t0), t0 * run / 0.55, u(b, t0), t0 * run / 0.55, u(b, t1), t1 * run / 0.55, u(a, t1), t1 * run / 0.55]);
+        }
+        // 軒の厚みと、軒裏
+        const p = P(side, a, 0), q = P(side, b, 0), dn = (v) => [v[0], v[1] - 0.16, v[2]], inn = (v) => [v[0] * 0.6, -0.02, v[2] * 0.6];
+        tb.quad(p, q, dn(q), dn(p), cap);
+        tb.quad(dn(p), dn(q), inn(q), inn(p), dark);
+      }
+    }
+    // 棟：まっすぐな大棟と、隅へ下りる棟
+    const bar = (a, b, wd, hh, c) => {
+      const L = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1, ox = -(b[2] - a[2]) / L * wd, oz = (b[0] - a[0]) / L * wd;
+      const v = (p, k, y) => [p[0] + ox * k, p[1] + y, p[2] + oz * k];
+      for (const k of [-1, 1]) tb.quad(v(a, k, -0.1), v(b, k, -0.1), v(b, k * 0.75, hh), v(a, k * 0.75, hh), c);
+      tb.quad(v(a, -0.75, hh), v(b, -0.75, hh), v(b, 0.75, hh), v(a, 0.75, hh), c);
+      for (const p of [a, b]) tb.quad(v(p, -1, -0.1), v(p, 1, -0.1), v(p, 0.75, hh), v(p, -0.75, hh), c);
+    };
+    const E = long ? [rx + 0.12, rh, 0] : [0, rh, rz + 0.12], F = [-E[0], rh, -E[2]], big = Math.min(1, Math.max(0.45, W / 6));
+    bar(E, F, 0.2 * big, 0.5 * big, cap);
+    for (const e of [E, F]) { const o = [e[0] * 1.0 + Math.sign(e[0]) * 0.12, rh, e[2] + Math.sign(e[2]) * 0.12]; bar(e, o, 0.3 * big, 0.72 * big, cap); }   // 鬼瓦
+    if (!gable) for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (let k = 0; k < N - 1; k++) bar(P(sz > 0 ? 0 : 1, sx, k / N), P(sz > 0 ? 0 : 1, sx, (k + 1) / N), 0.12 * big, 0.2 * big, cap);
+    else for (const sx of [-1, 1]) { const x = sx * (W - eave * 0.5), e = D - eave; tb.tri([x, 0, e], [x, 0, -e], [x, P(0, 0, 1)[1] - 0.05, 0], white); }   // 切妻の、白い妻壁
+    const m = new THREE.Mesh(tb.build(), this.roofTileMat || lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+    m.castShadow = m.receiveShadow = true;
+    return m;
+  }
+
+  /** 向拝：お堂の正面に張り出す小さな屋根と、二本の柱、寺の名の額。z=正面の壁、fy=床の高さ */
+  _porch(g, z, fy, name) {
+    const b = [], add = (x, y, zz, sx, sy, sz, color) => b.push({ x, y, z: zz, sx, sy, sz, color }), wood = '#4a3224';
+    for (const sd of [-1, 1]) {
+      add(sd * 1.75, fy + 1.32, z + 2.25, 0.24, 3.1, 0.24, wood); add(sd * 1.75, fy - 0.2, z + 2.25, 0.5, 0.24, 0.5, '#a49e92');
+      add(sd * 1.75, fy + 2.62, z + 1.2, 0.14, 0.2, 2.2, wood); add(sd * 1.75, fy + 2.86, z + 2.25, 0.62, 0.16, 0.34, wood);
+    }
+    add(0, fy + 2.55, z + 2.25, 4.3, 0.26, 0.2, wood); add(0, fy + 2.86, z + 2.25, 0.5, 0.36, 0.22, '#6a4a34');
+    g.add(instancedBoxes(b, lam(0xffffff)));
+    const tb = new TriBatch(), col = new THREE.Color(0x3c4148), cap = col.clone().multiplyScalar(0.7), dark = new THREE.Color(0x2a201a), W = 2.7;
+    const at = (t) => [z + 0.1 + 3.1 * t, fy + 3.85 - 0.95 * t + 0.22 * t * t];
+    for (let k = 0; k < 5; k++) {
+      const [z0, y0] = at(k / 5), [z1, y1] = at((k + 1) / 5);
+      tb.quad([-W, y1, z1], [W, y1, z1], [W, y0, z0], [-W, y0, z0], col, [-W / 2, k * 1.18, W / 2, k * 1.18, W / 2, k * 1.18 + 1.18, -W / 2, k * 1.18 + 1.18]);
+      tb.quad([-W, y1 - 0.14, z1], [W, y1 - 0.14, z1], [W, y0 - 0.14, z0], [-W, y0 - 0.14, z0], dark);
+      for (const sd of [-1, 1]) tb.quad([sd * W, y0 - 0.16, z0], [sd * W, y1 - 0.16, z1], [sd * W, y1 + 0.1, z1], [sd * W, y0 + 0.1, z0], cap);
+    }
+    const [ze, ye] = at(1); tb.quad([-W, ye - 0.16, ze], [W, ye - 0.16, ze], [W, ye + 0.02, ze], [-W, ye + 0.02, ze], cap);
+    const roof = new THREE.Mesh(tb.build(), this.roofTileMat || lam(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+    roof.castShadow = roof.receiveShadow = true;
+    g.add(roof);
+    const gaku = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.52, 0.06), litMaterial({ map: labelTexture(name.replace(/\s.*/, ''), { w: 384, h: 128, size: 84, bg: '#2e2018', fg: '#e8d090' }) }));
+    gaku.position.set(0, fy + 2.62, z + 2.4);
+    gaku.rotation.x = 0.1;
+    g.add(gaku);
+  }
+
+  /**
+   * 古寺めぐりの寺の山門：寺に近い道ばたの、開けたところに、道のほうを向けて建てる（四脚門に切妻の瓦屋根、寺の名の額、
+   * 両わきに白い築地塀、奥へ敷石と石灯籠）。道の上、家・木の柵などのあるところには置かない
+   */
+  _sanmon(boxes, lanternTops) {
+    const wood = '#523626';
+    for (const t of KOJI) {
+      if (['千光寺', '天寧寺', '浄土寺', '御袖天満宮', '持光寺'].includes(t.name)) continue;
+      let best = null;
+      for (const road of ROADS) {
+        if (road.covered) continue;
+        for (const p of samplePath(road.pts, 1.5)) {
+          const D = Math.hypot(p.x - t.x, p.z - t.z);
+          if (D > 60 || D < 7) continue;
+          const half = nearestRoad(p.x, p.z).seg.half;
+          for (const sd of [-1, 1]) {
+            // n：門から道へ向かう向き
+            const nx = Math.sin(p.angle) * sd, nz = -Math.cos(p.angle) * sd, tx = nz, tz = -nx, off = half + 2.15, x = p.x - nx * off, z = p.z - nz * off;
+            const toT = ((t.x - x) * -nx + (t.z - z) * -nz) / (Math.hypot(t.x - x, t.z - z) || 1);
+            if (toT < 0.1) continue;
+            let rail = false;   // 線路の向こうの寺の門は、建てない
+            for (let e = 0; e <= D; e += 2) if (nearRail(p.x + (t.x - p.x) * e / D, p.z + (t.z - p.z) * e / D, 1.5)) { rail = true; break; }
+            if (rail) continue;
+            let ok = true, lo = Infinity, hi = -Infinity;
+            for (const u of [-2.5, -1.25, 0, 1.25, 2.5]) for (const v of [-1.5, 0, 1.3]) {
+              const qx = x + tx * u + nx * v, qz = z + tz * u + nz * v;
+              if (roadNear(qx, qz, 0.65) || roadNear(qx, qz, 0.3, true) || this._frontBlocked(qx, qz)) { ok = false; break; }
+              const y = groundY(qx, qz); lo = Math.min(lo, y); hi = Math.max(hi, y);
+            }
+            if (!ok || hi - lo > 1.9 || demAt(x, z) < SEA_Y + 0.8) continue;
+            let back = 0;
+            for (let v = 2.2; v < 9 && ![-1.1, 1.1].some((u) => this._frontBlocked(x + tx * u - nx * v, z + tz * u - nz * v) || roadNear(x + tx * u - nx * v, z + tz * u - nz * v, 0.3)); v += 0.7) back = v;
+            const gap = Math.abs(groundY(p.x, p.z) - (lo + hi) / 2);
+            const score = toT * 5 - D * 0.1 - Math.hypot(p.x - t.stand.x, p.z - t.stand.z) * 0.08 + back * 0.3 - (hi - lo) * 1.2 - gap * 1.2;
+            if (!best || score > best.score) best = { score, x, z, nx, nz, tx, tz, lo, hi, back };
+          }
+        }
+      }
+      if (!best) continue;
+      const { x, z, nx, nz, tx, tz, lo, hi, back } = best, yaw = Math.atan2(nx, nz), b0 = hi, low = lo - 0.3;
+      const gy = (u, v) => groundY(x + tx * u + nx * v, z + tz * u + nz * v);
+      const put = (u, v, yy, sx, sy, sz, color) => boxes.push({ x: x + tx * u + nx * v, y: yy, z: z + tz * u + nz * v, sx, sy, sz, ry: yaw, color });
+      put(0, 0, (b0 + 0.1 + low) / 2, 4.3, b0 + 0.1 - low, 2.7, '#a29c90');   // 石の基壇
+      for (const u of [-1.55, 1.55]) {
+        put(u, 0, b0 + 1.6, 0.34, 3.1, 0.34, wood);
+        for (const dv of [-0.95, 0.95]) { put(u, dv, b0 + 1.35, 0.22, 2.6, 0.22, wood); put(u, dv, b0 + 0.18, 0.42, 0.18, 0.42, '#b4aea2'); }
+        put(u, 0, b0 + 2.45, 0.14, 0.18, 2.4, wood); put(u, 0, b0 + 1.0, 0.1, 0.12, 2.0, wood);
+        put(u * 0.9, -0.66, b0 + 1.32, 0.08, 2.2, 1.15, '#6a4a34');   // 開いた扉
+      }
+      put(0, 0, b0 + 2.9, 4.1, 0.3, 0.26, wood); put(0, 0, b0 + 2.42, 3.2, 0.14, 0.18, wood);
+      for (const u of [-1.55, 0, 1.55]) put(u, 0, b0 + 3.12, 0.3, 0.2, 1.7, '#6a4a34');
+      const g = new THREE.Group();
+      g.position.set(x, b0, z);
+      g.rotation.y = yaw;
+      const rf = this._tiledRoof(3.5, 2.0, 0.75, 1.25, 0x3c4148, true);
+      rf.position.y = 3.15;
+      g.add(rf);
+      const gaku = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.52, 0.07), litMaterial({ map: labelTexture(t.name, { w: 384, h: 128, size: 84, bg: '#2e2018', fg: '#e8d090' }) }));
+      gaku.position.set(0, 2.72, 0.2);
+      g.add(gaku);
+      this.group.add(g);
+      for (const sd of [-1, 1]) for (let k = 0; k < 7; k++) {
+        const u = sd * (2.3 + k * 1.2);
+        if ([-0.7, 0, 0.7].some((e) => { const qx = x + tx * (u + e), qz = z + tz * (u + e); return this._frontBlocked(qx, qz) || roadNear(qx, qz, 0.6) || roadNear(qx, qz, 0.3, true); }) || Math.abs(gy(u, 0) - b0) > 1.5) break;
+        const q = gy(u, 0);
+        put(u, 0, q + 0.75, 1.22, 1.9, 0.3, '#ece6da'); put(u, 0, q, 1.22, 0.9, 0.4, '#a29c90');
+        put(u, 0, q + 1.74, 1.22, 0.12, 0.74, '#3c4148'); put(u, 0, q + 1.86, 1.22, 0.14, 0.4, '#353a42');
+        addSolid(x + tx * u, z + tz * u, 1.0, 0.2, -yaw);
+      }
+      for (let v = 1.9; v < back; v += 0.95) put(0, -v, gy(0, -v) + 0.03, 1.7, 0.12, 0.88, v % 1.9 < 0.95 ? '#a09a90' : '#aaa498');
+      if (back > 3.6) for (const u of [-1.5, 1.5]) {
+        const v = -3.2, q = gy(u, v);
+        put(u, v, q + 0.12, 0.62, 0.3, 0.62, '#a29c90'); put(u, v, q + 0.75, 0.24, 1.0, 0.24, '#aaa498'); put(u, v, q + 1.3, 0.52, 0.12, 0.52, '#a29c90');
+        put(u, v, q + 1.75, 0.8, 0.12, 0.8, '#9a9488'); put(u, v, q + 1.86, 0.5, 0.14, 0.5, '#9a9488');
+        lanternTops.push({ x: x + tx * u + nx * v, y: q + 1.53, z: z + tz * u + nz * v, sx: 0.4, sy: 0.34, sz: 0.4, ry: yaw });
+      }
+      addSolid(x, z, 4.2, 2.4, -yaw);
+      TEMPLE_GATES.set(t.name, { x: x + nx * 1.4, z: z + nz * 1.4, nx, nz });
+    }
+  }
+
+  _frontBlocked(x, z) { return inBuilding(x, z) || inSolid(x, z) || !!this.moreHouses?.some?.((h) => Math.hypot(h.x - x, h.z - z) < Math.max(h.w, h.d) * 0.7 + 0.5); }
+
+  /** 建物の輪郭から、正面にする辺をえらぶ：道（stand）のほうを向き、前が開けていて、段差の小さい辺。minL=辺の長さ、room=要る壁の高さ、need=前に要る奥行き */
+  _frontEdge(h, stand, minL, room, need = 3.9) {
+    const { poly, yMin, top } = h, sg = signedArea(poly) > 0 ? 1 : -1;
+    let best = null;
+    for (let i = 0; i < poly.length; i++) {
+      const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % poly.length], L = Math.hypot(bx - ax, bz - az);
+      if (L < minL) continue;
+      const nx = sg * (bz - az) / L, nz = -sg * (bx - ax) / L, mx = (ax + bx) / 2, mz = (az + bz) / 2, tx = nz, tz = -nx;
+      let run = 0, road = false, hi = -Infinity, lo = Infinity;
+      for (let v = 0.8; v < 24; v += 0.8) {
+        const pts = [-1.9, 0, 1.9].map((u) => [mx + nx * v + tx * u, mz + nz * v + tz * u]);
+        if (pts.some(([x, z]) => roadNear(x, z, 0.35))) { road = true; break; }
+        if (pts.some(([x, z]) => this._frontBlocked(x, z))) break;
+        if (v < 3.8) for (const [x, z] of pts) { const y = groundY(x, z); hi = Math.max(hi, y); lo = Math.min(lo, y); }
+        run = v;
+      }
+      if (run < need || hi > yMin + 1.7 || hi - lo > 2.6) continue;
+      const y = Math.max(yMin, hi) - 0.02;
+      if (y + room > top) continue;
+      const sx = stand.x - mx, sz = stand.z - mz, sl = Math.hypot(sx, sz) || 1, down = terrainY(mx, mz) - terrainY(mx + nx * 12, mz + nz * 12);
+      const score = Math.min(L, 14) * 0.25 + Math.min(run, 14) * 0.35 + (road ? 4 : 0) + (nx * sx + nz * sz) / sl * 5 + Math.max(-2, Math.min(3, down)) * 0.8;
+      if (!best || score > best.score) best = { score, mx, mz, nx, nz, tx, tz, L, run, road, y, lo };
+    }
+    return best;
+  }
+
+  /**
+   * 古寺めぐりの寺の正面：地図の建物の輪郭から作った本堂に、正面の戸・縁側・石段と向拝、大棟をつける。
+   * 前が道まで開けていれば、敷石の参道と石灯籠、道ぎわに山門と白い築地塀も。道の上や、家のあるところには置かない
+   */
+  _templeFronts() {
+    const blocked = (x, z) => this._frontBlocked(x, z);
+    const boxes = [], lanternTops = [];
+    for (const t of KOJI) {
+      if (TEMPLE_FRONTS.has(t.name) || ['千光寺', '天寧寺', '浄土寺', '御袖天満宮'].includes(t.name)) continue;
+      let best = null;
+      for (const h of this.sightBlds || []) {
+        const off = Math.hypot(h.cx - t.x, h.cz - t.z);
+        if (!h.hall || h.area < 80 || off > 24) continue;
+        const e = this._frontEdge(h, t.stand, 5.8, 4.1);
+        if (e && (!best || e.score - off * 0.12 + Math.sqrt(h.area) * 0.12 > best.total)) best = { ...e, total: e.score - off * 0.12 + Math.sqrt(h.area) * 0.12 };
+      }
+      if (!best) continue;
+      const { mx, mz, nx, nz, tx, tz, run, road, y, lo } = best, w = Math.min(best.L - 0.5, 8.4), yaw = Math.atan2(nx, nz);
+      TEMPLE_FRONTS.set(t.name, { x: mx, z: mz, nx, nz, y, run, road });
+      const g = new THREE.Group();
+      g.position.set(mx, y, mz);
+      g.rotation.y = yaw;
+      this._hallFront(g, w, 0.3);
+      this._porch(g, 0.15, 0.5, t.name);
+      this.group.add(g);
+      const put = (u, v, yy, sx, sy, sz, color, ry = 0) => boxes.push({ x: mx + tx * u + nx * v, y: yy, z: mz + tz * u + nz * v, sx, sy, sz, ry: yaw + ry, color });
+      const gy = (u, v) => groundY(mx + tx * u + nx * v, mz + tz * u + nz * v);
+      // 縁側と石段の足もと：下がっている地面まで、石の基壇で受ける
+      put(0, 0.75, (y + 0.42 + lo - 0.4) / 2, w + 0.7, y + 0.42 - lo + 0.4, 1.2, '#a29c90');
+      put(0, 1.9, (y + 0.02 + lo - 0.4) / 2, 4.4, y + 0.02 - lo + 0.4, 1.9, '#aaa498');
+      // 敷石の参道と、石灯籠
+      const end = road ? run : Math.min(run - 0.8, 9);
+      for (let v = 3.3; v < end; v += 0.95) { const f = Math.sin((mx + v) * 12.9) * 43758.5, c = 0.6 + (f - Math.floor(f)) * 0.08; put(0, v, gy(0, v) + 0.03, 1.7, 0.12, 0.88, `#${new THREE.Color(c, c * 0.98, c * 0.94).getHexString()}`); }
+      for (let v = 4.6; v < end - 2.6; v += 5) for (const u of [-1.75, 1.75]) {
+        const q = gy(u, v);
+        put(u, v, q + 0.12, 0.62, 0.3, 0.62, '#a29c90'); put(u, v, q + 0.75, 0.24, 1.0, 0.24, '#aaa498'); put(u, v, q + 1.3, 0.52, 0.12, 0.52, '#a29c90');
+        put(u, v, q + 1.75, 0.8, 0.12, 0.8, '#9a9488'); put(u, v, q + 1.86, 0.5, 0.14, 0.5, '#9a9488'); put(u, v, q + 1.98, 0.16, 0.14, 0.16, '#9a9488');
+        lanternTops.push({ x: mx + tx * u + nx * v, y: q + 1.53, z: mz + tz * u + nz * v, sx: 0.4, sy: 0.34, sz: 0.4, ry: yaw });
+      }
+    }
+    this._sanmon(boxes, lanternTops);
+    if (boxes.length) this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 110 }));
+    if (lanternTops.length) this.group.add(instancedBoxes(lanternTops, this.lanternMat || lam(0xd8ccb0)));
+    // 歴史博物館と映画資料館：道に向いた壁に、館名の看板と、ひさしのある入口、掲示板
+    for (const h of this.sightBlds || []) {
+      if (h.hall) continue;
+      const st = nearestRoad(h.cx, h.cz), e = st && this._frontEdge(h, { x: st.px, z: st.pz }, 5, 3.4, 1.2);
+      if (!e) continue;
+      TEMPLE_FRONTS.set(h.name, { x: e.mx, z: e.mz, nx: e.nx, nz: e.nz, y: e.y });
+      const g = new THREE.Group();
+      g.position.set(e.mx, e.y, e.mz);
+      g.rotation.y = Math.atan2(e.nx, e.nz);
+      const film = h.name.includes('映画'), b = [], add = (x, y, z, sx, sy, sz, color) => b.push({ x, y, z, sx, sy, sz, color }), W = Math.min(e.L - 0.6, 9);
+      add(0, 0.6, 0.06, W, 1.3, 0.12, film ? '#2e3034' : '#8e867a');                                   // 腰の石（映画資料館は、なまこ壁ふうの黒）
+      if (film) for (let k = 0; k <= 12; k++) add(-W / 2 + W * k / 12, 0.6, 0.13, 0.06, 1.3, 0.03, '#e8e4da');
+      else for (const u of [-W / 2 + 0.25, -1.75, 1.75, W / 2 - 0.25]) { add(u, 1.75, 0.14, 0.42, 3.5, 0.22, '#d8d0c0'); add(u, 3.55, 0.16, 0.6, 0.18, 0.32, '#c8c0b0'); }   // もと銀行らしい付け柱
+      add(0, 1.3, 0.16, 2.7, 2.6, 0.1, '#4a3a2c'); add(0, 2.95, 0.65, 3.3, 0.16, 1.2, film ? '#3c4148' : '#6a5a4a'); add(0, 0.06, 0.8, 3.0, 0.16, 1.3, '#a8a296');
+      for (const u of [-0.62, 0.62]) add(u * 0.18, 1.2, 0.27, 0.04, 0.7, 0.05, '#c8b070');
+      g.add(instancedBoxes(b, lam(0xffffff)));
+      const glass = instancedBoxes([-0.62, 0.62].map((x) => ({ x, y: 1.25, z: 0.19, sx: 1.12, sy: 2.3, sz: 0.08 })), litMaterial({ color: 0x44525a, roughness: 0.2, emissive: 0x302818 }));
+      g.add(glass);
+      const sign = (text, x, y, z, w, hh, o) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, 0.08), litMaterial({ map: labelTexture(text, o) })); m.position.set(x, y, z); g.add(m); };
+      sign(h.name, 0, 3.45, 0.32, 4.6, 0.66, { w: 896, h: 128, size: 80, bg: film ? '#24262a' : '#efe8d8', fg: film ? '#f0e6c8' : '#3a2e24' });
+      if (W > 6) { sign('展示のご案内', -W / 2 + 1.05, 1.75, 0.3, 0.95, 1.3, { w: 192, h: 256, size: 30, bg: '#f4efe2', fg: '#4a3a2c' }); sign(film ? '上映中' : '開館中', W / 2 - 1.05, 1.75, 0.3, 0.95, 1.3, { w: 192, h: 256, size: 50, bg: film ? '#8a2e26' : '#2e4a5a', fg: '#f4efe2' }); }
+      this.group.add(g);
+    }
   }
 
   /** 町のほかの名所：御袖天満宮の大石段と社殿、持光寺の延命門、ONOMICHI U2、ロープウェイ山頂駅 */
@@ -4560,37 +4840,31 @@ export class Town {
     // ---- 御袖天満宮：下の道から、まっすぐ上る長い石段（一枚岩の段）、上に社殿 ----
     const tm = poi('御袖天満宮');
     if (tm) {
-      // 石段は、社殿より下の道から上る（いちばん近い、下の道の点）
-      const gTm = groundY(tm.x, tm.z);
-      let n = null;
-      for (const road of ROADS) for (const [x, z] of road.pts) {
-        const d = Math.hypot(x - tm.x, z - tm.z), gy = groundY(x, z);
-        if (d < 80 && gy < gTm - 4 && road.surface !== 'stone' || d < 80 && gy < gTm - 4 && road.kind === 'steps') if (!n || d < n.d) n = { d, px: x, pz: z };
-      }
-      if (n) {
-        const bx = n.px, bz = n.pz, by = surfaceY(bx, bz);
-        let dx = tm.x - bx, dz = tm.z - bz;
-        const dist = Math.hypot(dx, dz); dx /= dist; dz /= dist;
-        const ang = Math.atan2(dz, dx);
-        const run = Math.max(8, dist - 7);
-        const ty = groundY(bx + dx * run, bz + dz * run);
-        const topY = Math.max(ty, by + 2) + 0.3;
+      if (TENMAN) {
+        const { bx, bz, dx, dz, run } = TENMAN, by = surfaceY(bx, bz), ang = Math.atan2(dz, dx);
+        // 高さは地面にそわせる（まっすぐな傾きだと、途中で山の中に埋もれる）。3m ごとの折れ線で、下がらず、急すぎず
+        const NK = Math.max(3, Math.round(run / 3)), prof = [by];
+        for (let k = 1; k <= NK; k++) prof.push(Math.max(prof[k - 1], ...[-1.4, 0, 1.4].map((v) => groundY(bx + dx * run * k / NK - dz * v, bz + dz * run * k / NK + dx * v) + 0.12)));
+        for (let k = NK - 1; k > 0; k--) prof[k] = Math.max(prof[k], prof[k + 1] - run / NK * 0.8);
+        prof[NK] = Math.max(prof[NK], by + 2) + 0.15;
+        const topY = prof[NK];
+        const yAt = (u) => { const q = Math.max(0, Math.min(NK - 1e-6, u / run * NK)), k = Math.floor(q); return prof[k] + (prof[k + 1] - prof[k]) * (q - k); };
         const stairs = [];
         const steps = Math.max(10, Math.round((topY - by) / 0.19)), sr = run / steps;
         for (let k = 0; k < steps; k++) {
-          const u = (k + 0.5) * sr, y = by + (k + 1) * (topY - by) / steps;
+          const u = (k + 0.5) * sr, y = yAt((k + 1) * sr);
           const x = bx + dx * (u + 1), z = bz + dz * (u + 1);
-          stairs.push({ x, y: y - 0.35, z, sx: sr + 0.02, sy: 0.7, sz: 2.6, ry: -ang, color: k % 2 ? '#aaa498' : '#b2ac9f' });
+          stairs.push({ x, y: y - 0.45, z, sx: sr + 0.02, sy: 0.9, sz: 2.6, ry: -ang, color: k % 2 ? '#aaa498' : '#b2ac9f' });
         }
         // 両わきの石垣
-        for (const sd of [-1, 1]) for (let u = 0; u < run; u += 2) {
+        for (const sd of [-1, 1]) for (let u = 0; u < run - 2; u += 2) {
           const x = bx + dx * (u + 2) - dz * sd * 1.6, z = bz + dz * (u + 2) + dx * sd * 1.6;
-          const y = by + (u + 1) / run * (topY - by);
+          const y = yAt(u + 1);
           const gy = groundY(x, z);
           stairs.push({ x, y: (y + 0.6 + Math.min(gy, y) - 1) / 2, z, sx: 2.05, sy: Math.max(0.8, y + 0.6 - Math.min(gy, y) + 1), sz: 0.5, ry: -ang, color: '#9a948a' });
         }
         this.group.add(instancedChunks(stairs, lam(0xffffff)));
-        addUpper(bx + dx * (run / 2 + 0.6), bz + dz * (run / 2 + 0.6), run + 0.8, 2.3, ang, by + 0.02, topY);
+        for (let k = 0; k < NK; k++) { const L = run / NK, u = (k + 0.5) * L + 0.6; addUpper(bx + dx * u, bz + dz * u, L + (k === 0 || k === NK - 1 ? 0.3 : 0.05), 2.3, ang, prof[k] + 0.02, prof[k + 1] + (k === NK - 1 ? 0 : 0.02)); }
         // 石段の上：石を敷いた境内（平ら）と、社殿・狛犬・石灯籠
         const cx = bx + dx * (run + 6), cz = bz + dz * (run + 6);
         const low = Math.min(...[[-6, -6], [6, -6], [-6, 6], [6, 6]].map(([a2, b2]) => groundY(cx + a2, cz + b2)));
@@ -4603,6 +4877,14 @@ export class Town {
         const hall = this._hall(6, 5, 3.4, { wall: 0x4a3324 });
         hall.position.set(bx + dx * (run + 9), topY - 0.3, bz + dz * (run + 9));
         hall.rotation.y = Math.atan2(-dx, -dz);
+        this._hallFront(hall, 6, 5);
+        this._porch(hall, 2.5, 0.5, '天満宮');
+        // 石段と境内にかかる家は、建てない（家の置き場所は、石段より先に決まっているため）
+        if (Array.isArray(this.moreHouses)) this.moreHouses = this.moreHouses.filter((h) => {
+          const u = (h.x - bx) * dx + (h.z - bz) * dz, v = Math.abs((h.x - bx) * -dz + (h.z - bz) * dx), R = Math.hypot(h.w, h.d) / 2;
+          return u < -2 - R || u > run + 13 + R || v > (u > run - 1 - R ? 6.4 : 2.4) + R;
+        });
+        TEMPLE_GATES.set(tm.n, { x: bx + dx * 0.6, z: bz + dz * 0.6, nx: -dx, nz: -dz, rise: topY - by });
         this.group.add(hall);
         // 鳥居（石）を石段の下に
         const torii = new THREE.Group();
@@ -5108,7 +5390,7 @@ export class Town {
     }
     this.group.add(instancedChunks(parts, lam(0xffffff), { detail: 80 }));
     if (trunks.length) {
-      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
+      this.group.add(instancedChunks(clearTenman(trunks), this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
   }
@@ -6431,7 +6713,7 @@ export class Town {
     if (bitts.length) this.group.add(instancedChunks(bitts, lam(0xffffff), { detail: 70, geo: new THREE.CylinderGeometry(0.42, 0.5, 1, 8) }));
     if (planters.length) {
       this.group.add(instancedChunks(planters, lam(0xffffff), { detail: 90 }));
-      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
+      this.group.add(instancedChunks(clearTenman(trunks), this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
     if (hulls.length) {
@@ -6907,7 +7189,7 @@ export class Town {
     if (solid.length) this.group.add(instancedChunks(solid, lam(0xffffff), { detail: 200 }));
     if (nets.length) this.group.add(instancedChunks(nets, litMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }), { detail: 160, cast: false }));
     if (trunks.length) {
-      this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
+      this.group.add(instancedChunks(clearTenman(trunks), this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.5, 1, 6) }));
       this.group.add(this._leafy(crowns, 'crown'));
     }
     if (clockAt) {
@@ -7192,7 +7474,7 @@ export class Town {
       shrubs.push({ x, y: y0 + sz * 0.35, z, sx: sz * 1.3, sy: sz * 0.8, sz: sz * 1.3, ry: r() * 6, color: r() < 0.2 ? ['#c86a8a', '#e8e4f0', '#d8a03a'][Math.floor(r() * 3)] : ['#3e6e34', '#4f7c3e', '#35602e'][Math.floor(r() * 3)] });
     }
     this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 90 }));
-    this.group.add(instancedChunks(trunks, this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
+    this.group.add(instancedChunks(clearTenman(trunks), this.barkMat, { geo: new THREE.CylinderGeometry(0.4, 0.55, 1, 6) }));
     this.group.add(this._leafy(crowns, 'crown'));
     this.group.add(this._leafy(shrubs, 'bush', { detail: 80 }));
 
@@ -7526,6 +7808,7 @@ export class Town {
    *   吉備津彦神社（一宮神社）：宝土寺のとなりの坂の上。秋のベッチャー祭りの神社。鬼の面の絵馬と、祝い棒
    */
   _smallShrines() {
+    const shrineLeaves = [];
     for (const name of SMALL_SHRINES) {
       const P = POIS.find((q) => q.n === name);
       if (!P) continue;
@@ -7606,6 +7889,7 @@ export class Town {
       tor.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       // 鳥居の足もとは参道の入口（境内の外の、道の高さ）
       const tp = at(0, 9.6);
+      TEMPLE_GATES.set(name, { x: tp.x, z: tp.z, nx: fx, nz: fz });
       const ty = groundY(tp.x, tp.z) - y0;
       tor.position.set(0, ty - 0.05, 9.6);
       g.add(tor);
@@ -7645,15 +7929,15 @@ export class Town {
       // 境内の木：住吉さんは松、一宮さんは楠
       for (const [u, v] of [[-4.2, -3.5], [4.2, -3]]) {
         const p = at(u, v);
-        const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 5, 7), lam(0x4e3a2e));
+        const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, 5, 9), lam(0x5a4636));
         tr.position.set(u, 2.5, v);
         tr.rotation.z = sea ? (u > 0 ? -0.15 : 0.12) : 0;
+        tr.castShadow = true;
         g.add(tr);
+        // 住吉さんは段々に平たい松、一宮さんはこんもりした楠
         for (let k = 0; k < 4; k++) {
-          const c = new THREE.Mesh(sea ? new THREE.CylinderGeometry(1.4, 1.6, 0.5, 7) : new THREE.IcosahedronGeometry(1.6, 1), lam(sea ? 0x2f4a2e : 0x355c30));
-          c.position.set(u + (r() - 0.5) * 1.6, 4.4 + k * (sea ? 0.55 : 0.8), v + (r() - 0.5) * 1.6);
-          c.castShadow = true;
-          g.add(c);
+          const c = at(u + (r() - 0.5) * 1.6, v + (r() - 0.5) * 1.6), S = sea ? 3.4 - k * 0.4 : 3.6 - k * 0.3;
+          shrineLeaves.push({ x: c.x, y: y0 + 4.4 + k * (sea ? 0.6 : 0.75), z: c.z, sx: S, sy: sea ? 1.2 : S * 0.8, sz: S, ry: k * 1.7, color: sea ? '#3f5e3a' : '#4c7a3e' });
         }
         addSolid(p.x, p.z, 0.6, 0.6, 0);
       }
@@ -7663,6 +7947,7 @@ export class Town {
       addSolid(hc.x, hc.z, 6.5, 7.5, -face);
       this.lampPositions.push([at(-2.6, 7).x, y0 + 1.5, at(-2.6, 7).z], [at(2.6, 7).x, y0 + 1.5, at(2.6, 7).z]);
     }
+    if (shrineLeaves.length) this.group.add(this._leafy(shrineLeaves, 'crown'));
   }
 
   /**
@@ -7747,9 +8032,9 @@ export class Town {
       const gz = 25;
       for (const u of [-2.4, 2.4]) for (const v of [-1, 1]) add(new THREE.BoxGeometry(0.45, 4.2, 0.45), 0x7a3a24, u, 2.1, gz + v);
       add(new THREE.BoxGeometry(6.4, 0.5, 3), 0x5a3020, 0, 4.4, gz);
-      const rf = add(new THREE.ConeGeometry(5.6, 2.4, 4), tile, 0, 5.7, gz, Math.PI / 4);
-      rf.scale.set(1, 1, 0.55);
-      add(new THREE.BoxGeometry(8.6, 0.3, 4.6), tile, 0, 4.7, gz);
+      const rf = this._tiledRoof(6.2, 2.8, 1.1, 1.9, tile, true);
+      rf.position.set(0, 4.6, gz);
+      g.add(rf);
       const tex = labelTexture('浄土寺', { w: 128, h: 320, size: 92, bg: '#3a2a1e', fg: '#e8d8a0', vertical: true });
       const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.3), litMaterial({ map: tex }));
       plate.position.set(0, 3.7, gz + 1.55);
@@ -7770,12 +8055,14 @@ export class Town {
     }
     add(new THREE.CylinderGeometry(0.7, 0.55, 0.8, 10), 0x4a4440, 0, 0.6, 8);   // 香炉
     add(new THREE.ConeGeometry(0.9, 0.6, 8), 0x4a4440, 0, 1.3, 8);
-    // 松（境内の四すみ）
+    // 松（境内の四すみ）：段々に平たい枝
+    const pines = [];
     for (const [u, v] of [[-20, 18], [20, 18], [-21, -4], [21, -6], [8, 16], [-8, 16]]) {
-      const tr = add(new THREE.CylinderGeometry(0.3, 0.45, 6, 7), 0x4e3a2e, u, 3, v);
+      const tr = add(new THREE.CylinderGeometry(0.24, 0.45, 6, 9), 0x5a4636, u, 3, v);
       tr.rotation.z = (r() - 0.5) * 0.3;
-      for (let k = 0; k < 4; k++) add(new THREE.CylinderGeometry(1.8 - k * 0.2, 2.0 - k * 0.2, 0.6, 14), lam(0x2f4a2e), u + (r() - 0.5) * 1.5, 5.2 + k * 0.7, v + (r() - 0.5) * 1.5);
+      for (let k = 0; k < 4; k++) { const S = 4.2 - k * 0.6; pines.push({ x: P.x - u - (r() - 0.5) * 1.5, y: y0 + 4.9 + k * 0.72, z: P.z - v - (r() - 0.5) * 1.5, sx: S, sy: 1.3, sz: S, ry: k * 2.1, color: '#3f5e3a' }); }
     }
+    this.group.add(this._leafy(pines, 'crown'));
     this.group.add(g);
     // 堂と塔のところは歩けない
     const W = (u, v) => ({ x: P.x - u, z: P.z - v });   // 南向き（ローカル → 町の座標）
