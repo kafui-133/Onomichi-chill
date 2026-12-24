@@ -4,10 +4,10 @@
 //   Lv.3 慣れ：足もとで香箱座り。シッポをペシペシ、ゴロゴロ
 //   Lv.4 信頼：となりの座布団の上で丸くなって眠る
 import * as THREE from 'three';
-import { canvasTexture, clamp, damp, lerp, seededRandom } from './util.js';
+import { clamp, damp, lerp, seededRandom } from './util.js';
 import { SILL_Y } from './room.js';
-import { addFur, furNear } from './lookMaterials.js';
-import { buildKitten, placeNeck } from './catModel.js';
+import { furNear } from './lookMaterials.js';
+import { buildCat, placeNeck } from './catModel.js';
 
 export const LEVEL_THRESHOLDS = [0, 4, 10, 18];
 const STORAGE_KEY = 'onomichi-cat-affection';
@@ -55,7 +55,7 @@ const EYE_COLORS = {
   shiro: [0x6a9cc8, 0x7aaed6, 0xb8a040, 0x9fb04a],
 };
 const ITOME = new Set(['bench', 'ishidan']);
-function eyeTraits(coat, id) {
+function catTraits(coat, id) {
   const r = seededRandom('eye-' + id + coat.label);
   const key = coat.label === '黒' ? 'kuro' : coat.label === '白' ? 'shiro' : 'default';
   const pal = EYE_COLORS[key];
@@ -64,114 +64,14 @@ function eyeTraits(coat, id) {
   const odd = key === 'shiro' && r() < 0.5;
   // 糸目の猫：ふだんは目がほとんど閉じていて、細い線のように見える
   const itome = ITOME.has(id) || r() < 0.15;
+  if (id === 'home') return { itome: false, irisL: 0xc2a044, irisR: 0xc2a044, size: 1, head: 1, whiteTip: true };
   return {
     itome,
     irisL, irisR: odd ? (irisL === 0x6a9cc8 || irisL === 0x7aaed6 ? 0xc4a84a : 0x6a9cc8) : irisL,
-    size: 0.92 + r() * 0.14,        // 目の大きさ
-    wide: 1.1 + r() * 0.15,         // 横長（アーモンド形）
-    pupil: 0.6 + r() * 0.25,        // 瞳の太さ（まるく大きいほど、甘えた顔）
-    rest: 0.18 + r() * 0.16,        // ふだんのまぶたの下がり具合
-    droop: 0.05 + r() * 0.3,        // 目じりの角度（大きいほど、たれ目でやさしい顔）
-    slant: (r() - 0.5) * 0.16,
+    size: 0.95 + r() * 0.1,         // 目の大きさ
+    head: 0.97 + r() * 0.06,        // 頭の大きさ
+    whiteTip: r() < 0.5,            // シッポの先が白いか（白い靴下の猫だけ）
   };
-}
-
-function furTexture(coat, seed) {
-  const r = seededRandom('tora' + seed);
-  return canvasTexture(256, 128, (g, w, h) => {
-    g.fillStyle = coat.base;
-    g.fillRect(0, 0, w, h);
-    // 縞
-    if (coat.stripe) {
-      for (let i = 0; i < 18; i++) {
-        const x = (i / 18) * w + r() * 6;
-        g.strokeStyle = `rgba(${coat.stripe},${0.45 + r() * 0.3})`;
-        g.lineWidth = 3 + r() * 5;
-        g.beginPath();
-        g.moveTo(x, 0);
-        for (let y = 0; y < h * 0.7; y += 8) g.lineTo(x + Math.sin(y * 0.1 + i) * 4, y);
-        g.stroke();
-      }
-    }
-    // 三毛のぶち
-    if (coat.patches) {
-      for (let i = 0; i < 7; i++) {
-        g.fillStyle = coat.patches[i % coat.patches.length];
-        g.beginPath();
-        g.ellipse(r() * w, r() * h * 0.6, 14 + r() * 26, 10 + r() * 18, r() * 3, 0, Math.PI * 2);
-        g.fill();
-      }
-    }
-    // お腹は白
-    if (coat.belly) {
-      const grd = g.createLinearGradient(0, h * 0.55, 0, h);
-      grd.addColorStop(0, 'rgba(244,236,224,0)');
-      grd.addColorStop(0.4, 'rgba(244,236,224,1)');
-      g.fillStyle = grd;
-      g.fillRect(0, h * 0.55, w, h * 0.45);
-    }
-  });
-}
-
-// 顔の模様（頭の球の UV：u=0.25 が顔の正面、v=0 が頭のてっぺん。目は v≈0.47、鼻は v≈0.57）
-function headTexture(coat, seed) {
-  const r = seededRandom('face' + seed);
-  return canvasTexture(512, 256, (g, w, h) => {
-    const U = (u) => u * w, V = (v) => v * h;
-    g.fillStyle = coat.base;
-    g.fillRect(0, 0, w, h);
-    if (coat.stripe) {
-      // 頭の縞は、後頭部へ流れる
-      for (let i = 0; i < 26; i++) {
-        const x = (i / 26) * w + r() * 8;
-        if (Math.abs(x / w - 0.25) < 0.06) continue;
-        g.strokeStyle = `rgba(${coat.stripe},${0.4 + r() * 0.3})`;
-        g.lineWidth = 4 + r() * 5;
-        g.beginPath(); g.moveTo(x, 0); g.quadraticCurveTo(x + (r() - 0.5) * 14, V(0.25), x + (r() - 0.5) * 10, V(0.42)); g.stroke();
-      }
-      // ひたいの「M」
-      g.strokeStyle = `rgba(${coat.stripe},0.75)`;
-      g.lineWidth = 4;
-      for (const dx of [-0.03, -0.01, 0.01, 0.03]) {
-        g.beginPath(); g.moveTo(U(0.25 + dx), V(0.18)); g.lineTo(U(0.25 + dx * 0.7), V(0.38 - Math.abs(dx) * 1.5)); g.stroke();
-      }
-      // 目じりから頬へのすじ
-      g.lineWidth = 3;
-      for (const sx of [-1, 1]) {
-        g.beginPath(); g.moveTo(U(0.25 + sx * 0.075), V(0.5)); g.quadraticCurveTo(U(0.25 + sx * 0.11), V(0.53), U(0.25 + sx * 0.14), V(0.6)); g.stroke();
-      }
-    }
-    if (coat.patches) {
-      for (let i = 0; i < 4; i++) {
-        g.fillStyle = coat.patches[i % coat.patches.length];
-        const u = r() < 0.5 ? 0.25 + (0.08 + r() * 0.3) : 0.25 - (0.08 + r() * 0.3);
-        g.beginPath(); g.ellipse(U(u), V(0.1 + r() * 0.35), 20 + r() * 30, 14 + r() * 20, r() * 3, 0, Math.PI * 2); g.fill();
-      }
-    }
-    const white = 'rgba(244,236,224,1)';
-    if (coat.belly) {
-      // 口もとからあごの下は白
-      const grd = g.createRadialGradient(U(0.25), V(0.72), 4, U(0.25), V(0.72), U(0.1));
-      grd.addColorStop(0, white); grd.addColorStop(0.75, white); grd.addColorStop(1, 'rgba(244,236,224,0)');
-      g.fillStyle = grd;
-      g.beginPath(); g.ellipse(U(0.25), V(0.72), U(0.1), V(0.2), 0, 0, Math.PI * 2); g.fill();
-      const chin = g.createLinearGradient(0, V(0.76), 0, V(0.9));
-      chin.addColorStop(0, 'rgba(244,236,224,0)'); chin.addColorStop(1, white);
-      g.fillStyle = chin;
-      g.beginPath(); g.ellipse(U(0.25), V(1), U(0.17), V(0.24), 0, 0, Math.PI * 2); g.fill();
-    }
-    if (coat.blaze) {
-      // ハチワレ：鼻すじから眉間へ、白い「八」の字
-      const top = coat.blaze === 'wide' ? 0.3 : 0.4, half = coat.blaze === 'wide' ? 0.1 : 0.03;
-      g.fillStyle = white;
-      g.beginPath();
-      g.moveTo(U(0.25 - half - 0.08), V(0.95));
-      g.quadraticCurveTo(U(0.25 - 0.035), V(0.55), U(0.25 - 0.006), V(top));
-      g.lineTo(U(0.25 + 0.006), V(top));
-      g.quadraticCurveTo(U(0.25 + 0.035), V(0.55), U(0.25 + half + 0.08), V(0.95));
-      g.closePath(); g.fill();
-    }
-  });
 }
 
 // ポーズ：各パーツの位置・回転・拡大
@@ -204,34 +104,23 @@ const POSES = {
     br: { p: [-0.062, 0.05, -0.08], r: [0, -0.1, 0], s: [1, 1, 1], j: [-1.4, 2.75, -2.65] },
     tail: { p: [0.03, 0.03, -0.17], r: [0.0, 0.5, 0] },
   },
-  curl: {
-    body: { p: [0, 0.075, 0], r: [0, 0, 0], s: [0.145, 0.075, 0.15] },
-    head: { p: [0.08, 0.1, 0.1], r: [0.35, 1.0, 0.3] },
-    fl: { p: [0.03, 0.04, 0.08], r: [1.5, 0, 0], s: [0.3, 0.3, 0.3] },
-    fr: { p: [-0.03, 0.04, 0.08], r: [1.5, 0, 0], s: [0.3, 0.3, 0.3] },
-    bl: { p: [0.05, 0.04, -0.06], r: [0, 0, 0], s: [0.3, 0.3, 0.3], j: [-1.4, 2.75, -2.65] },
-    br: { p: [-0.05, 0.04, -0.06], r: [0, 0, 0], s: [0.3, 0.3, 0.3], j: [-1.4, 2.75, -2.65] },
-    tail: { p: [-0.06, 0.035, -0.11], r: [0.0, -1.2, 0] },
-  },
-  // 横になって寝転ぶ（左を下に、お腹をこちらへ）
-  side: {
-    body: { p: [0, 0.085, 0], r: [0, 0, 1.25], s: [0.1, 0.09, 0.2] },
-    head: { p: [0.0, 0.075, 0.2], r: [0.1, 0.15, 1.2] },
-    fl: { p: [0.04, 0.06, 0.12], r: [-0.7, 0, 1.4], s: [1, 1, 1], e: [0.5, 0.4, 0] },
-    fr: { p: [0.05, 0.1, 0.1], r: [-0.2, 0, 1.25], s: [1, 1, 1], e: [1.5, 0.6, 0] },
-    bl: { p: [0.04, 0.06, -0.12], r: [0.1, 0, 1.4], s: [1, 1, 1], j: [-0.9, 1.2, -0.4] },
-    br: { p: [0.05, 0.1, -0.1], r: [-0.1, 0, 1.25], s: [1, 1, 1], j: [-1.3, 1.9, -0.6] },
-    tail: { p: [0, 0.05, -0.19], r: [0.05, 0.25, 0] },
+  curl: {   // 丸くなって、シッポを顔のほうへまわし、手をあごの下へ
+    body: { p: [0, 0.078, -0.01], r: [0, 0, 0], s: [0.14, 0.082, 0.155] },
+    head: { p: [0.052, 0.092, 0.125], r: [0.22, 0.55, 0.32] },
+    fl: { p: [0.085, 0.035, 0.09], r: [-1.35, 0.35, 0], s: [0.85, 0.85, 0.85], e: [2.2, 0.3, 0] },
+    fr: { p: [-0.02, 0.035, 0.1], r: [-1.4, 0.7, 0], s: [0.85, 0.85, 0.85], e: [1.6, 0.3, 0] },
+    bl: { p: [0.085, 0.045, -0.06], r: [0, 0.35, 0], s: [0.9, 0.9, 0.9], j: [-1.4, 2.75, -2.65] },
+    br: { p: [-0.075, 0.045, -0.06], r: [0, -0.2, 0], s: [0.9, 0.9, 0.9], j: [-1.4, 2.75, -2.65] },
+    tail: { p: [-0.02, 0.034, -0.165], r: [0, -1.4, 0] },
   },
   // おなかを見せてごろん（信頼のしるし）
-  belly: {
-    body: { p: [0, 0.095, 0], r: [0, 0, 2.85], s: [0.105, 0.09, 0.2] },
-    head: { p: [0.02, 0.08, 0.2], r: [-0.25, 0.3, 2.2] },
-    // 前足：上腕はあごのほうへ、ひじで折って前腕を胸の上へ。手首は丸める（招き猫の手）
-    fl: { p: [0.042, 0.12, 0.12], r: [0.6, 0, 2.75], s: [0.82, 0.82, 0.82], e: [2.4, 1.0, 0] },
-    fr: { p: [-0.05, 0.12, 0.12], r: [0.7, 0, 2.95], s: [0.82, 0.82, 0.82], e: [2.5, 1.1, 0] },
-    bl: { p: [0.045, 0.12, -0.12], r: [-0.3, 0, 1.95], s: [1, 1, 1], j: [-1.6, 2.4, -0.8] },
-    br: { p: [-0.065, 0.12, -0.12], r: [-0.35, 0, 3.95], s: [1, 1, 1], j: [-1.5, 2.3, -0.8] },
+  belly: {   // 体を横へたおして、おなかを上へ。頭も体と一緒に横たえる。前足は胸の上で「おいで」の形に
+    body: { p: [0, 0.092, 0], r: [0, 0, 2.25], s: [0.105, 0.09, 0.2] },
+    head: { p: [0.015, 0.1, 0.2], r: [0, 0, 1.85] },
+    fl: { p: [0.008, 0.155, 0.1], r: [-0.5, 0, 2.65], s: [0.82, 0.82, 0.82], e: [-1.5, 1.3, 0] },
+    fr: { p: [0.065, 0.085, 0.1], r: [-0.45, 0, 1.85], s: [0.82, 0.82, 0.82], e: [-1.6, 1.4, 0] },
+    bl: { p: [0.0, 0.15, -0.12], r: [-0.3, 0, 2.7], s: [1, 1, 1], j: [-1.6, 2.4, -0.8] },
+    br: { p: [0.06, 0.075, -0.12], r: [-0.35, 0, 1.8], s: [1, 1, 1], j: [-1.5, 2.3, -0.8] },
     tail: { p: [0, 0.05, -0.19], r: [0.0, 0.4, 0] },
   },
   // のび（前足をぐーっと前に、お尻を上げる）
@@ -254,117 +143,18 @@ const TAIL_CURVES = {
   stand: [[-0.35, 0], [-0.1, 0], [0.12, 0], [0.25, 0.04], [0.3, 0.06], [0.3, 0.08]],
   sit: [[0, 0.35], [0, 0.4], [0, 0.4], [0, 0.35], [0.05, 0.3], [0.15, 0.2]],
   loaf: [[0, 0.15], [0, 0.2], [0, 0.25], [0, 0.3], [0, 0.3], [0.1, 0.3]],
-  curl: [[0, -0.45], [0, -0.45], [0, -0.45], [0, -0.45], [0, -0.4], [0, -0.35]],
-  side: [[0, 0.1], [0, 0.12], [0, 0.15], [0, 0.18], [0, 0.2], [0, 0.2]],
+  curl: [[0, -0.1], [0, -0.3], [0, -0.32], [0, -0.34], [0, -0.34], [0, -0.3]],
   belly: [[0, 0.2], [0, 0.2], [0, 0.15], [0, 0.1], [0, 0.1], [0, 0.1]],
   stretch: [[-0.1, 0], [-0.2, 0], [-0.25, 0], [-0.3, 0], [-0.25, 0.05], [-0.2, 0.1]],
 };
-// 作り直した体（ちゃとら）だけの姿勢：丸くなって、シッポを顔のほうへまわし、手をあごの下へ
-const KITTEN_POSES = { ...POSES, curl: {
-  body: { p: [0, 0.078, -0.01], r: [0, 0, 0], s: [0.14, 0.082, 0.155] },
-  head: { p: [0.052, 0.092, 0.125], r: [0.22, 0.55, 0.32] },
-  fl: { p: [0.085, 0.035, 0.09], r: [-1.35, 0.35, 0], s: [0.85, 0.85, 0.85], e: [2.2, 0.3, 0] },
-  fr: { p: [-0.02, 0.035, 0.1], r: [-1.4, 0.7, 0], s: [0.85, 0.85, 0.85], e: [1.6, 0.3, 0] },
-  bl: { p: [0.085, 0.045, -0.06], r: [0, 0.35, 0], s: [0.9, 0.9, 0.9], j: [-1.4, 2.75, -2.65] },
-  br: { p: [-0.075, 0.045, -0.06], r: [0, -0.2, 0], s: [0.9, 0.9, 0.9], j: [-1.4, 2.75, -2.65] },
-  tail: { p: [-0.02, 0.034, -0.165], r: [0, -1.4, 0] },
-}, belly: {   // 前足は胸の上で「おいで」の形に
-  ...POSES.belly,
-  fl: { p: [0.05, 0.12, 0.09], r: [-0.55, 0, 2.6], s: [0.82, 0.82, 0.82], e: [-1.5, 1.3, 0] },
-  fr: { p: [-0.055, 0.12, 0.09], r: [-0.45, 0, 3.05], s: [0.82, 0.82, 0.82], e: [-1.6, 1.4, 0] },
-} };
-const KITTEN_TAILS = { ...TAIL_CURVES, curl: [[0, -0.1], [0, -0.3], [0, -0.32], [0, -0.34], [0, -0.34], [0, -0.3]] };
 // 寝転んでいるポーズ（シッポで床をペシペシたたく）
-const LYING = new Set(['loaf', 'side', 'belly', 'curl']);
+const LYING = new Set(['loaf', 'belly', 'curl']);
 
-// ---------- かたち（すべての猫で共有） ----------
-let GEO = null;
+// 足の長さ（関節の位置）
 const FRONT = { arm: 0.09, fore: 0.1 };
 const HIND = { thigh: 0.08, shin: 0.075, meta: 0.058 };
-const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-function deform(geo, fn) {
-  const p = geo.attributes.position, v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); fn(v); p.setXYZ(i, v.x, v.y, v.z); }
-  geo.computeVertexNormals();
-  return geo;
-}
-function catGeometries() {
-  if (GEO) return GEO;
-  // 胴：単位球を、胸が深く、腰のくびれた、お尻の丸い猫の胴に（ポーズごとの大きさはこれに掛ける）
-  const body = deform(new THREE.SphereGeometry(1, 32, 20), (v) => {
-    const f = v.z;
-    const waist = Math.exp(-(((f + 0.2) / 0.38) ** 2));
-    v.x *= 1 - 0.12 * waist;
-    if (v.y < 0) v.y *= 1 - 0.12 * waist;
-    if (v.y < 0 && f > 0) v.y -= 0.14 * f * -v.y;        // 胸は深く
-    if (v.y > 0 && f < 0) v.y += 0.07 * -f * v.y;          // 腰は少し高く
-    if (v.y > 0) v.y *= 0.93;                              // 背中は少し平ら
-    if (v.y > 0 && f > 0.45) v.y += 0.12 * (f - 0.45) * v.y; // 首のつけね
-  });
-  // 頭：横に広く、上は平ら、顔の前は平たく、ほおがふくらむ
-  const skull = deform(new THREE.SphereGeometry(1, 28, 20), (v) => {
-    const cheek = smooth(0.25, -0.35, v.y) * smooth(-0.2, 0.5, v.z);
-    v.x *= 1.1 + 0.14 * cheek;
-    if (v.y > 0) v.y *= 0.86;
-    if (v.z > 0.55) v.z = 0.55 + (v.z - 0.55) * 0.45;       // 顔は平ら
-    if (v.z < 0) v.z *= 1.06;
-    v.multiplyScalar(0.075);
-    v.y *= 0.96;
-  });
-  // 耳：前後につぶした三角。先は少し丸く、内側は桃色
-  const earShape = (r, h) => deform(new THREE.ConeGeometry(r, h, 10, 3), (v) => {
-    v.z *= 0.42;
-    const t = (v.y + h / 2) / h;
-    v.x *= 1 - 0.12 * Math.sin(t * Math.PI);
-    if (v.z > 0) v.z *= 0.5;                                // 前はくぼみ
-    v.y += h / 2;
-  });
-  // 前足：上腕 → ひじ → 前腕 → 手首 → 足先（ピボットは上端）
-  const arm = deform(new THREE.CylinderGeometry(0.028, 0.022, FRONT.arm, 12, 3), (v) => {
-    const t = (FRONT.arm / 2 - v.y) / FRONT.arm;
-    const k = 1 + 0.25 * (1 - smooth(0, 0.9, t));
-    v.x *= k; v.z *= k;
-    v.y -= FRONT.arm / 2;
-  });
-  const fore = new THREE.CylinderGeometry(0.0225, 0.019, FRONT.fore, 12, 2).translate(0, -FRONT.fore / 2, 0);
-  const elbow = new THREE.SphereGeometry(0.0225, 12, 8);
-  // 後ろ足：太もも（横から見ると大きなしずく形）→すね→かかと（後ろ向きの関節）→足先。ピボットはそれぞれ上端
-  const limb = (len, r0, r1, bulge = 0) => {
-    const pts = [];
-    for (let i = 0; i <= 5; i++) { const a = (i / 5) * Math.PI / 2; pts.push(new THREE.Vector2(r1 * Math.sin(a) + 1e-4, -len - r1 * Math.cos(a))); }
-    for (let i = 1; i < 8; i++) { const t = 1 - i / 8; pts.push(new THREE.Vector2(lerp(r0, r1, t) * (1 + bulge * Math.sin(t * Math.PI)), -len * t)); }
-    for (let i = 0; i <= 5; i++) { const a = (i / 5) * Math.PI / 2; pts.push(new THREE.Vector2(r0 * Math.cos(a) + 1e-4, r0 * Math.sin(a) * 0.8)); }
-    return new THREE.LatheGeometry(pts, 12);
-  };
-  const thigh = limb(HIND.thigh, 0.05, 0.023, 0.15).scale(0.72, 1, 1);
-  const shin = limb(HIND.shin, 0.03, 0.016, 0.1);
-  const meta = limb(HIND.meta, 0.0135, 0.0125);
-  const segLen = 0.045;
-  const tail = Array.from({ length: 6 }, (_, i) => {
-    const g = new THREE.CylinderGeometry(0.0175 - i * 0.0011, 0.0195 - i * 0.0011, segLen + 0.01, 10);
-    g.rotateX(Math.PI / 2);
-    g.translate(0, 0, -segLen / 2);
-    return g;
-  });
-  // 先は丸く
-  const tailJoint = Array.from({ length: 6 }, (_, i) => new THREE.SphereGeometry(0.0195 - i * 0.0011, 10, 6));
-  const tipCap = new THREE.SphereGeometry(0.0175 - 5 * 0.0011, 10, 6);
-  tipCap.translate(0, 0, -segLen);
-  GEO = {
-    body, skull, tail, tailJoint, tipCap, arm, fore, elbow, thigh, shin, meta,
-    pad: new THREE.SphereGeometry(0.019, 14, 10),
-    nose: deform(new THREE.ConeGeometry(0.0085, 0.009, 3), (v) => { v.z *= 0.6; }).rotateZ(Math.PI).rotateY(Math.PI),
-    eye: new THREE.SphereGeometry(0.0135, 14, 10),
-    itome: new THREE.TorusGeometry(0.0125, 0.0014, 6, 18, Math.PI * 0.7).rotateZ(Math.PI * 0.15),
-    lid: new THREE.SphereGeometry(0.0148, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-    pupil: new THREE.SphereGeometry(0.0085, 16, 12),
-    glint: new THREE.SphereGeometry(0.0023, 6, 4),
-    ear: earShape(0.038, 0.06),
-    earInner: earShape(0.024, 0.042),
-    paw: new THREE.SphereGeometry(0.026, 10, 8),
-  };
-  return GEO;
-}
+
+const ROLL = new THREE.Quaternion(), AXIS_Z = new THREE.Vector3(0, 0, 1);
 
 export class Cat {
   /**
@@ -384,8 +174,8 @@ export class Cat {
     this._build();
     this.parts = { body: this.body, head: this.head, fl: this.legs.fl, fr: this.legs.fr, bl: this.legs.bl, br: this.legs.br, tail: this.tail };
     const spot = this._spot();
-    this.poses = this.neck ? KITTEN_POSES : POSES;
-    this.tails = this.neck ? KITTEN_TAILS : TAIL_CURVES;
+    this.poses = POSES;
+    this.tails = TAIL_CURVES;
     this.cur = JSON.parse(JSON.stringify(this.poses[spot.pose]));
     this.tailCur = this.tails[spot.pose].map((a) => a.slice());
     this.poseName = spot.pose;
@@ -428,7 +218,7 @@ export class Cat {
       if (!player || lv < 2) return null;
       const d = Math.hypot(player.x - this.root.position.x, player.z - this.root.position.z);
       if (d > 0.8 && d < 3.2 && r < 0.6) return { kind: 'approach', to: player };
-      if (lv >= 3 && d < 1.4) return r < 0.5 ? { kind: 'side', dur: 7 + Math.random() * 6 } : { kind: 'belly', dur: 5 + Math.random() * 4 };
+      if (lv >= 3 && d < 1.4) return r < 0.6 ? { kind: 'belly', dur: 6 + Math.random() * 5 } : { kind: 'loaf', dur: 7 + Math.random() * 6 };
       return lv >= 3 && r < 0.8 ? { kind: 'stretch', dur: 2.4 } : null;
     }
     // 家の猫
@@ -440,7 +230,7 @@ export class Cat {
       const to = new THREE.Vector3(clamp(c.x + fwd.x * 0.75, -1.2, 1.5), 0, clamp(c.z + fwd.z * 0.75, -1.0, 0.45));
       return { kind: 'approach', to };
     }
-    if (lv >= 3) return r < 0.6 ? { kind: 'side', dur: 10 + Math.random() * 10 } : r < 0.85 ? { kind: 'belly', dur: 6 + Math.random() * 4 } : { kind: 'stretch', dur: 2.6 };
+    if (lv >= 3) return r < 0.75 ? { kind: 'belly', dur: 6 + Math.random() * 5 } : { kind: 'stretch', dur: 2.6 };
     return { kind: 'stretch', dur: 2.4 };
   }
 
@@ -457,7 +247,7 @@ export class Cat {
       this.act.dur = 6 + Math.random() * 6;   // 着いてから、そばにいる時間
       if (Math.random() < 0.6) this.emit('meow', this.level);
     }
-    if (act.kind === 'belly' || act.kind === 'side') this.purr = Math.max(this.purr, 0.5);
+    if (act.kind === 'belly') this.purr = Math.max(this.purr, 0.5);
   }
 
   /** あそびの最中のポーズ（null なら定位置のポーズ） */
@@ -546,162 +336,7 @@ export class Cat {
   }
 
   _build() {
-    const coat = this.coat;
-    // 家の猫（ちゃとら）は、作り直した体で
-    if (this.id === 'home') { buildKitten(this, { FRONT, HIND, traits: eyeTraits(coat, this.id) }); return; }
-    const fur = new THREE.MeshStandardMaterial({ map: furTexture(coat, this.id), roughness: 0.95 });
-    const furPlain = new THREE.MeshStandardMaterial({ color: coat.plain, roughness: 0.95 });
-    const white = new THREE.MeshStandardMaterial({ color: 0xf2ebe0, roughness: 0.95 });
-    const muzzleMat = coat.belly || coat.label === '白' ? white : furPlain;
-    const dark = new THREE.MeshStandardMaterial({ color: coat.eye || 0x1a1410, roughness: 0.3 });
-    const pink = new THREE.MeshStandardMaterial({ color: 0xd88a8a, roughness: 0.6 });
-
-    const G = catGeometries();
-    this.body = new THREE.Mesh(G.body, fur);
-    this.body.castShadow = true;
-    this.root.add(this.body);
-
-    // 頭：ほおの張った丸い頭に、ひげ袋（ω の形の口もと）、逆三角の鼻、大きめの目
-    this.head = new THREE.Group();
-    const face = new THREE.MeshStandardMaterial({ map: headTexture(coat, this.id), roughness: 0.95 });
-    const skull = new THREE.Mesh(G.skull, face);
-    skull.castShadow = true;
-    const pads = [-1, 1].map((sx) => {
-      const pad = new THREE.Mesh(G.pad, muzzleMat);
-      pad.position.set(sx * 0.0135, -0.025, 0.051);
-      pad.scale.set(0.88, 0.72, 0.7);
-      return pad;
-    });
-    const chin = new THREE.Mesh(G.pad, muzzleMat);
-    chin.position.set(0, -0.041, 0.043);
-    chin.scale.set(0.65, 0.5, 0.6);
-    const nose = new THREE.Mesh(G.nose, pink);
-    nose.position.set(0, -0.0125, 0.0685);
-    nose.rotation.x = -0.35;
-    // 目は猫ごとに少しずつちがう（色・大きさ・瞳の太さ・まぶたの重さ・目じりの角度）
-    const T = this.eyeTraits = eyeTraits(coat, this.id);
-    const shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const lidMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(coat.patches ? coat.base : coat.base).multiplyScalar(coat.label === '黒' ? 1 : 0.88), roughness: 0.95 });
-    const linerMat = new THREE.MeshStandardMaterial({ color: coat.label === '白' ? 0x8a6a5a : 0x2a1e18, roughness: 0.7 });
-    this.eyes = [];
-    this.lids = [];
-    for (const sx of [-1, 1]) {
-      // 目：色のついた虹彩に、瞳と、小さな光。ふちどりと、上まぶた
-      const eye = new THREE.Group();
-      eye.position.set(sx * 0.03, 0.005, 0.05);
-      eye.rotation.set(0.08, sx * 0.32, sx * T.slant);
-      eye.scale.set(T.size * T.wide, T.size, T.size * 0.4);
-      const iris = new THREE.Mesh(G.eye, new THREE.MeshStandardMaterial({ color: sx < 0 ? T.irisL : T.irisR, roughness: 0.25 }));
-      const liner = new THREE.Mesh(G.eye, linerMat);
-      liner.scale.setScalar(1.07);
-      liner.position.z = -0.0012;
-      const pupil = new THREE.Mesh(G.pupil, dark);
-      pupil.position.z = 0.0107;
-      pupil.scale.set(T.pupil, 0.92, 0.42);
-      const glint = new THREE.Mesh(G.glint, shine);
-      glint.position.set(sx * -0.0035, 0.0045, 0.0118);
-      glint.scale.setScalar(1.25);
-      const glint2 = new THREE.Mesh(G.glint, shine);
-      glint2.position.set(sx * 0.0035, -0.004, 0.012);
-      glint2.scale.setScalar(0.55);
-      if (T.itome) {
-        // 糸目：目のかわりに、ゆるい弧の細い線
-        const arc = new THREE.Mesh(G.itome, linerMat);
-        arc.position.set(0, -0.0075, 0.0128);
-        arc.scale.set(1, 0.55, 1);
-        arc.rotation.z = -sx * T.droop * 0.5;
-        eye.add(arc);
-      } else {
-        const lid = new THREE.Mesh(G.lid, lidMat);
-        lid.rotation.z = -sx * T.droop;
-        eye.add(liner, iris, pupil, glint, glint2, lid);
-        this.lids.push(lid);
-      }
-      this.eyes.push(eye);
-      const ear = new THREE.Mesh(G.ear, furPlain);
-      ear.position.set(sx * 0.042, 0.052, -0.012);
-      ear.rotation.set(-0.15, sx * 0.3, sx * -0.3);
-      ear.userData.side = sx;
-      this.head.add(ear);
-      (this.ears ||= []).push(ear);
-      const inner = new THREE.Mesh(G.earInner, pink);
-      inner.position.set(0, 0.002, 0.004);
-      ear.add(inner);
-    }
-    this.head.add(skull, ...pads, chin, nose, ...this.eyes);
-    this.head.scale.setScalar(1.1);   // 頭は少し大きめに（そのほうが猫らしく、かわいい）
-    this.root.add(this.head);
-
-    // 脚（ピボットは上端）
-    const pawGeo = G.paw;
-    this.legs = {};
-    this.hind = {};
-    this.fore = {};
-    const pawMat = coat.belly || coat.label === '白' ? white : furPlain;
-    for (const k of ['fl', 'fr', 'bl', 'br']) {
-      const g = new THREE.Group();
-      const paw = new THREE.Mesh(pawGeo, pawMat);
-      paw.scale.set(1, 0.6, 1.3);
-      if (k[0] === 'f') {
-        const m = coat.belly ? white : furPlain;
-        const up = new THREE.Mesh(G.arm, m), elb = new THREE.Group(), lo = new THREE.Mesh(G.fore, m), wrist = new THREE.Group();
-        up.castShadow = lo.castShadow = true;
-        elb.position.y = -FRONT.arm;
-        wrist.position.y = -FRONT.fore;
-        elb.add(new THREE.Mesh(G.elbow, m), lo, wrist);
-        wrist.add(paw);
-        g.add(up, elb);
-        this.fore[k] = { elb, wrist };
-      } else {
-        // 後ろ足は関節つき：太もも → ひざ → すね → かかと → 足の甲 → 足先
-        const lower = coat.whiteLegs && coat.belly ? white : furPlain;
-        const thigh = new THREE.Group(), knee = new THREE.Group(), hock = new THREE.Group();
-        const tm = new THREE.Mesh(G.thigh, fur), sm = new THREE.Mesh(G.shin, furPlain), mm = new THREE.Mesh(G.meta, lower);
-        for (const m of [tm, sm, mm]) m.castShadow = true;
-        knee.position.y = -HIND.thigh;
-        hock.position.y = -HIND.shin;
-        paw.position.set(0, -HIND.meta - 0.004, 0.012);
-        thigh.add(tm, knee); knee.add(sm, hock); hock.add(mm, paw);
-        g.add(thigh);
-        this.hind[k] = { thigh, knee, hock, paw };
-      }
-      this.root.add(g);
-      this.legs[k] = g;
-    }
-
-    // シッポ（6節のチェーン。各節は -z 方向に伸びる）
-    this.tail = new THREE.Group();
-    this.tailSegs = [];
-    let parent = this.tail;
-    const segLen = 0.045;
-    for (let i = 0; i < 6; i++) {
-      const seg = new THREE.Group();
-      const geo = G.tail[i];
-      const m = new THREE.Mesh(geo, i === 5 ? new THREE.MeshStandardMaterial({ color: coat.tip }) : furPlain);
-      m.castShadow = true;
-      seg.add(m);
-      if (i === 5) seg.add(new THREE.Mesh(G.tipCap, m.material));
-      // 節のつなぎめを丸く
-      if (i > 0) seg.add(new THREE.Mesh(G.tailJoint[i], m.material));
-      if (i > 0) seg.position.z = -segLen;
-      parent.add(seg);
-      this.tailSegs.push(seg);
-      parent = seg;
-    }
-    this.root.add(this.tail);
-
-    // 近くで見たときの毛並み（尾道さんぽの絵だけ）
-    const furry = [[this.body, 0.012], [skull, 0.006, true]];
-    for (const f of Object.values(this.fore)) f.elb.parent.traverse((o) => { if (o.isMesh) furry.push([o, 0.006]); });
-    // 太ももは、座るとすねと重なり、腹の白い毛がひざから突き抜けるので、毛をつけない
-    for (const h of Object.values(this.hind)) h.thigh.traverse((o) => { if (o.isMesh && o.material !== fur) furry.push([o, 0.006]); });
-    for (const seg of this.tailSegs) furry.push([seg.children[0], 0.01]);
-    this.fur = addFur(furry);
-
-    // クリック判定用の見えない当たり
-    this.hitbox = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
-    this.hitbox.position.y = 0.18;
-    this.root.add(this.hitbox);
+    buildCat(this, { FRONT, HIND, traits: catTraits(this.coat, this.id), coat: Object.keys(COATS).find((k) => COATS[k] === this.coat) });
   }
 
   // ---------- 親密度 ----------
@@ -869,7 +504,7 @@ export class Cat {
 
     this._applyPose();
     this._animate(dt, elapsed, camera);
-    if (this.neck) placeNeck(this);
+    placeNeck(this, camera);
 
     // ゴロゴロは時間とともにおさまる。Lv4 は寝息のような小さいゴロゴロ
     const basePurr = this.level === 4 && !this.moving ? 0.35 : 0;
@@ -972,9 +607,11 @@ export class Cat {
     if (this.poseName !== 'curl') {
       const local = this.root.worldToLocal(camera.position.clone());
       const headPos = this.head.position;
-      const dx = local.x - headPos.x, dy = local.y - headPos.y, dz = local.z - headPos.z;
+      // 寝転んでいるときは、頭も体と一緒に傾けたまま、首の動く範囲でだけこちらを見る
+      const roll = this.cur.head.r[2], lie = clamp(Math.abs(roll), 0, 1), cr = Math.cos(roll), sr = Math.sin(roll);
+      const wx = local.x - headPos.x, wy = local.y - headPos.y, dx = wx * cr + wy * sr, dy = wy * cr - wx * sr, dz = local.z - headPos.z;
       let yaw = Math.atan2(dx, dz);
-      yaw = clamp(yaw, -1.3, 1.3);
+      yaw = clamp(yaw, -lerp(1.3, 0.6, lie), lerp(1.3, 0.6, lie));
       const pitch = clamp(-Math.atan2(dy, Math.hypot(dx, dz)), -0.6, 0.4);
       // 遠くを見るときのぼんやりした首振り
       const idleYaw = Math.sin(elapsed * 0.23) * 0.35;
@@ -983,6 +620,7 @@ export class Cat {
       this.head.rotation.x = lerp(idlePitch, pitch, this.lookWeight);
       // 首をかしげる・すりすり
       this.head.rotation.z = Math.sin(elapsed * 0.5) * 0.08 * (this.level >= 2 ? 1 : 0) + this.bunt * Math.sin(elapsed * 3) * 0.25;
+      if (lie > 0.001) this.head.quaternion.premultiply(ROLL.setFromAxisAngle(AXIS_Z, roll));
       if (this.bunt > 0) this.head.position.z += this.bunt * 0.02;
     } else {
       this.head.rotation.x += Math.sin(elapsed * 1.6) * 0.03;
@@ -1002,12 +640,12 @@ export class Cat {
     this.blink = Math.max(0, this.blink - dt);
     let eyeOpen = this.blink > 0 ? 0.1 : 1;
     if (this.slowBlink > 0) eyeOpen = 0.15 + 0.85 * Math.abs(Math.cos((1 - this.slowBlink / 1.2) * Math.PI));
-    if (this.level === 3 && this.purr > 0.5) eyeOpen = Math.min(eyeOpen, this.neck ? 0.04 : 0.45);   // ちゃとらは、目を細めて笑う
+    if (this.level === 3 && this.purr > 0.5) eyeOpen = 0.04;   // 目を細めて笑う
     if (this.poseName === 'curl') eyeOpen = 0.08;
     // ふだんは少しまぶたが下りている（猫ごとの重さ）。懐くほど、とろんとする
     const T = this.eyeTraits;
     const rest = T.itome ? 0.86 - (this.earsBack > 0 ? 0.25 : 0)
-      : clamp(T.rest + (this.level - 2) * 0.05 - (this.earsBack > 0 ? 0.15 : 0), 0.08, 0.55);
+      : 0.08 + Math.max(0, this.level - 2) * 0.05;
     const closed = 1 - eyeOpen * (1 - rest);
     this.lidClose = damp(this.lidClose ?? closed, closed, 25, dt);
     // まぶたの縁の高さ（目の中心から上を +1）から、まぶたの回転へ
