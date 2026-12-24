@@ -322,12 +322,46 @@ export const wind = { value: 0 };
 export const WATER_N = PACK?.waterN ?? null;
 /**
  * 葉の絵を、平均の明るさにそろえた無彩色に近い絵にする（色は、木ごとの色を掛けてつける）。
- * 'leaf'・'needle' は 512×256 で、左半分がすき間のない葉、右半分が葉の房（まわりは透明）。'tuft' は 256×128 の草の束だけ
+ * 'leaf'・'needle' は 512×256 で、左半分がすき間のない葉、右半分が葉の房（まわりは透明）。'tuft' は 1024×256 で、草の株の絵が2つ
  */
+/** 短い芝：横に長い帯に、細い葉をまばらに。両端はだんだん低く、少なくして、地面にとけこませる */
+function drawTurf(g, w, h) {
+  let n = 77;
+  const r = () => { n = (n * 16807) % 2147483647; return n / 2147483647; };
+  for (let i = 0; i < 330; i++) {
+    const u = (r() + r()) - 1, env = Math.pow(1 - Math.abs(u), 0.4), x = w * (0.5 + u * 0.48), len = h * (0.25 + 0.7 * r() * r() + 0.1 * r()) * env, tx = x + (r() - 0.5) * 60, W0 = 6 + r() * 5;
+    const l = (0.72 + 0.5 * r()) * (0.8 + 0.3 * i / 330), warm = r() < 0.35 ? 1 : 0, c = (m) => `rgb(${(96 + warm * 62) * l * m | 0},${(120 + warm * 18) * l * m | 0},${(52 + warm * 22) * l * m | 0})`;
+    const gr = g.createLinearGradient(0, h, 0, h - len); gr.addColorStop(0, c(0.75)); gr.addColorStop(1, c(1.2));
+    g.fillStyle = gr; g.beginPath(); g.moveTo(x - W0 / 2, h + 1); g.quadraticCurveTo(x - W0 / 2, h - len * 0.5, tx, h - len); g.quadraticCurveTo(x + W0 / 2, h - len * 0.5, x + W0 / 2, h + 1); g.fill();
+  }
+}
+/** 草の株：根もとから扇のように広がる細い葉。まん中は高く、端は低く垂れる。kind=0 は葉だけ、1 は穂がまじる */
+function drawTuft(g, x0, w, h, kind) {
+  let n = 7 + kind * 31;
+  const r = () => { n = (n * 16807) % 2147483647; return n / 2147483647; }, N = 150;
+  g.save(); g.beginPath(); g.rect(x0, 0, w, h); g.clip(); g.lineCap = 'round';
+  for (let i = 0; i < N; i++) {
+    const f = i / N, u = (r() + r() + r()) / 1.5 - 1;                     // 葉のかたむき（-1〜1、まん中に多い）
+    const bx = x0 + w * (0.5 + u * 0.17 + (r() - 0.5) * 0.12), len = h * (0.96 - 0.5 * u * u) * (0.42 + 0.56 * r()) * (1 - 0.18 * f);
+    const tx = Math.min(x0 + w - 6, Math.max(x0 + 6, bx + u * w * (0.16 + 0.24 * r()))), ty = h - len + Math.abs(u) * h * 0.1 * r(), droop = Math.abs(u) * h * 0.08;
+    const l = (0.5 + 0.6 * f) * (0.8 + 0.4 * r()), warm = r() < 0.16 ? 1 : 0, W0 = 5 + r() * 4.5;
+    const gr = g.createLinearGradient(0, h, 0, ty), c = (m) => `rgb(${(84 + warm * 70) * l * m | 0},${(112 + warm * 24) * l * m | 0},${(46 + warm * 14) * l * m | 0})`;
+    gr.addColorStop(0, c(0.42)); gr.addColorStop(0.4, c(0.85)); gr.addColorStop(1, c(1.3));
+    g.fillStyle = gr;
+    const mx = (bx + tx) / 2 - (tx - bx) * 0.22, my = (h + ty) / 2 - droop;
+    g.beginPath(); g.moveTo(bx - W0 / 2, h + 2); g.quadraticCurveTo(mx - W0 / 2, my, tx, ty); g.quadraticCurveTo(mx + W0 / 2, my, bx + W0 / 2, h + 2); g.fill();
+  }
+  if (kind) for (let i = 0; i < 7; i++) {   // 穂
+    const u = i / 3 - 1, bx = x0 + w * (0.5 + u * 0.1), tx = bx + u * w * 0.17 + (r() - 0.5) * 20, ty = h * (0.06 + 0.16 * Math.abs(u) + r() * 0.08);
+    g.strokeStyle = '#a09a58'; g.lineWidth = 3.2; g.beginPath(); g.moveTo(bx, h); g.quadraticCurveTo(bx + (tx - bx) * 0.3, h * 0.5, tx, ty + 24); g.stroke();
+    g.fillStyle = '#c4b676'; g.beginPath(); g.ellipse(tx + u * 2, ty + 16, 5, 17, u * 0.3, 0, 7); g.fill();
+  }
+  g.restore();
+}
 const leafMaps = new Map();
 export function leafMap(kind) {
   if (leafMaps.has(kind)) return leafMaps.get(kind);
-  const src = PACK.cards[kind].image, h = src.height, w = src.width, two = kind !== 'tuft', W = w * 2;
+  const two = kind === 'leaf' || kind === 'needle', src = two ? PACK.cards[kind].image : null, h = two ? src.height : kind === 'turf' ? 128 : 256, w = two ? src.width : 512, W = w * 2;
   const c = document.createElement('canvas'); c.width = W; c.height = h;
   const g = c.getContext('2d');
   if (two) {
@@ -337,15 +371,7 @@ export function leafMap(kind) {
     for (let k = 0; k < 90; k++) { const u = (k * 0.618034) % 1, v = (k * 0.754878) % 1; g.drawImage(src, u * w * 1.2 - w * 0.4, v * h * 1.2 - h * 0.4, w * 0.6, h * 0.6); }
     g.restore();
   }
-  if (two) g.drawImage(src, w, 0);
-  else {
-    for (const [x, k] of [[0, 0.8], [w, 0.78], [w * 0.5, 1]]) g.drawImage(src, x, h * (1 - k), w, h * k);
-    // 根もとは暗く
-    g.globalCompositeOperation = 'source-atop';
-    const gr = g.createLinearGradient(0, h, 0, h * 0.35);
-    gr.addColorStop(0, 'rgba(18,22,8,0.75)'); gr.addColorStop(1, 'rgba(18,22,8,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, W, h);
-  }
+  if (two) g.drawImage(src, w, 0); else if (kind === 'turf') drawTurf(g, W, h); else for (const k of [0, 1]) drawTuft(g, k * W / 2, W / 2, h, k);
   const d = g.getImageData(0, 0, W, h).data, out = new Uint8Array(d.length), m = [0, 0, 0];
   let n = 0;
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { n++; for (let k = 0; k < 3; k++) m[k] += toLinear(d[i + k] / 255); }
@@ -366,14 +392,14 @@ export function leafMap(kind) {
 }
 /** 葉・草の材質。板の裏から見ても、表と同じ向きの光を受ける（裏だけ暗くならない）。sway はゆれの大きさ（m） */
 export function leafMaterial(kind, sway, opts = {}) {
-  const m = litMaterial({ ...opts, map: leafMap(kind), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.82 });
-  if (kind === 'tuft') m.color.setRGB(0.86, 0.9, 0.5, THREE.LinearSRGBColorSpace); else m.color.multiplyScalar(1.7);
+  const m = litMaterial({ ...opts, map: leafMap(kind), alphaTest: kind === 'turf' ? 0.3 : 0.42, side: THREE.DoubleSide, roughness: 0.82 });
+  if (kind === 'tuft' || kind === 'turf') m.color.setRGB(0.86, 0.9, 0.5, THREE.LinearSRGBColorSpace); else m.color.multiplyScalar(1.7);
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
     sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         vec3 lw = instanceMatrix[3].xyz + position * 2.0;
-        float lk = ${sway.toFixed(3)} * max(0.0, position.y + ${kind === 'tuft' ? '0.0' : '0.5'}) / max(0.2, length(instanceMatrix[0].xyz));
+        float lk = ${sway.toFixed(3)} * max(0.0, position.y + ${kind === 'tuft' || kind === 'turf' ? '0.0' : '0.5'}) / max(0.2, length(instanceMatrix[0].xyz));
         transformed.x += sin(uWind * 1.3 + lw.x * 0.35 + lw.z * 0.2) * lk; transformed.z += cos(uWind * 1.7 + lw.x * 0.6 + lw.y) * lk * 0.7;
       #endif`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')).replace('#include <lights_fragment_maps>', IBL);

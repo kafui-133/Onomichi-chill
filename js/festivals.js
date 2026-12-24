@@ -9,6 +9,7 @@ import { litMaterial } from './lookMaterials.js';
 import { ROADS, POIS, COAST, SUMMIT, ARCADE_ROADS, samplePath, roadLength, groundY, surfaceY, terrainY, SEA_Y, nearAnyRoad, inBuilding, inSolid, onOnomichiSide, straitAt, walkable } from './townMap.js';
 import { lam, labelTexture } from './townKit.js';
 import { buildPerson, mat } from './people.js';
+import { geos, stride } from './personModel.js';
 import { canvasTexture, glowTexture, seededRandom, damp } from './util.js';
 
 // スマホ（指で操作する端末）は軽く：花火の粒と、祭りの人・屋台を少なめに
@@ -111,22 +112,22 @@ function stall(label, { roofA = '#d8302a', roofB = '#f4efe4', cloth = '#c8302a',
 }
 
 // ---------- 人（祭りの衣装） ----------
-function dress(person, top, bottom, hairColor) {
-  const { parts } = person;
-  parts.torso.material = mat(top);
-  for (const a of [parts.armL, parts.armR]) a.children[0].material = mat(top);
-  for (const l of [parts.legL, parts.legR]) l.children[0].material = mat(bottom);
-  parts.torso.parent.children.forEach((o) => { if (o.userData.bottom) o.material = mat(bottom); });
-  if (hairColor) parts.head.children.forEach((o) => { if (o.userData.hair) o.material = mat(hairColor); });
+function dress(person, top, bottom, hairColor) { person.recolor(top, bottom, hairColor); }
+/** いつもの帽子をぬぐ（面や、かぶり物のため） */
+function bareHead(p) { for (const o of [...p.parts.head.children]) if (o.isGroup) p.parts.head.remove(o); return p; }
+/** すそまでの着物と帯（スカートのときは、その上から）。short は、動きやすい短いすそ */
+function robe(p, c, sash, short = false) {
+  const m = new THREE.Mesh(geos().robe, mat(c)), obi = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.165, 0.14, 20), mat(sash));
+  m.position.y = 0.86; m.castShadow = true;
+  if (short) m.scale.set(1.12, 0.6, 1.2);
+  obi.scale.z = 0.76; obi.position.y = 1.02;
+  p.parts.torso.parent.add(m, obi);
 }
 function yukata(r) {
   const p = buildPerson('stroller', r);
   const c = ['#2a3a6a', '#e8a0b8', '#f2f0ea', '#3a6a5a', '#c8402a', '#5a3a7a'][Math.floor(r() * 6)];
   dress(p, c, c);
-  const obi = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.12, 12), mat(['#e8c040', '#c8302a', '#f4efe4', '#3a3a5a'][Math.floor(r() * 4)]));
-  obi.scale.z = 0.7;
-  obi.position.y = 1.02;
-  p.parts.torso.parent.add(obi);
+  robe(p, c, ['#e8c040', '#c8302a', '#f4efe4', '#3a3a5a'][Math.floor(r() * 4)]);
   if (r() < 0.4) { const fan = new THREE.Mesh(new THREE.CircleGeometry(0.12, 10, 0, Math.PI), mat('#f0e8d8')); fan.position.set(0, -0.5, 0.06); p.parts.armR.add(fan); p.parts.armR.rotation.x = -0.9; }
   return p;
 }
@@ -135,7 +136,8 @@ function dancer(r, i) {
   const coat = ['#2a5aa8', '#c8302a', '#e8a020'][i % 3];
   dress(p, coat, '#f2f0ea');
   // はちまき
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.015, 6, 14), mat('#f4f2ec'));
+  bareHead(p);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.127, 0.014, 6, 22), mat('#f4f2ec'));
   band.rotation.x = Math.PI / 2;
   band.position.y = 0.03;
   p.parts.head.add(band);
@@ -147,25 +149,26 @@ function cosplayer(r) {
   const p = buildPerson('stroller', r);
   const vivid = ['#e8427a', '#3a8ae8', '#2ac8a8', '#f0c020', '#8a4ae8', '#f4f2ec', '#1a1a22', '#e86a2a'];
   const hairs = ['#f2a0c8', '#6ad8f0', '#c8c8d8', '#f0e070', '#8ae86a', '#e83a3a', '#1a1a22', '#f4f2ec'];
-  dress(p, vivid[Math.floor(r() * vivid.length)], vivid[Math.floor(r() * vivid.length)], hairs[Math.floor(r() * hairs.length)]);
-  const head = p.parts.head;
+  const vt = vivid[Math.floor(r() * vivid.length)], vb = vivid[Math.floor(r() * vivid.length)], hc = hairs[Math.floor(r() * hairs.length)];
+  dress(p, vt, vb, hc);
+  const head = bareHead(p).parts.head;
   const kind = Math.floor(r() * 5);
   if (kind === 0) {   // マント
-    const cape = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.25), litMaterial({ color: vivid[Math.floor(r() * vivid.length)], side: THREE.DoubleSide }));
-    cape.position.set(0, 1.0, -0.14); cape.rotation.x = 0.12;
+    const cape = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.42, 1.2, 14, 1, true, Math.PI * 0.62, Math.PI * 0.76).scale(1.05, 1, 0.8), litMaterial({ color: vivid[Math.floor(r() * vivid.length)], side: THREE.DoubleSide }));
+    cape.position.set(0, 0.85, -0.01);
     p.parts.torso.parent.add(cape);
   } else if (kind === 1) {   // とんがり帽子
     const hat = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.42, 12), mat('#2a2236'));
     hat.position.y = 0.26; head.add(hat);
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.02, 16), mat('#2a2236')); brim.position.y = 0.08; head.add(brim);
   } else if (kind === 2) {   // 猫耳
-    for (const sx of [-1, 1]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.1, 4), mat('#f4f2ec')); ear.position.set(sx * 0.075, 0.12, 0); head.add(ear); }
+    for (const sx of [-1, 1]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.1, 10).scale(1, 1, 0.6), mat(hc)); ear.position.set(sx * 0.07, 0.15, 0); ear.rotation.z = -sx * 0.25; head.add(ear); }
   } else if (kind === 3) {   // 剣
     const sword = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.9, 0.06), mat('#d8dde0'));
     sword.position.set(0, -0.9, 0.05); p.parts.armR.add(sword); p.parts.armR.rotation.x = -0.5;
   } else {   // 長い髪（うしろへ）
-    const long = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.5, 0.06), p.parts.head.children[1].material);
-    long.position.set(0, -0.2, -0.1); head.add(long);
+    const long = new THREE.Mesh(geos().longHair, mat(hc));
+    long.scale.set(1.05, 1.9, 1.1); long.position.set(0, -0.12, -0.085); head.add(long);
   }
   return p;
 }
@@ -178,8 +181,9 @@ function oni(r, i) {
     { name: 'ショーキー', robe: '#3a6a3a', face: '#c84a2a', hair: '#1a1614', tool: 'iwai', beard: true },
   ][i];
   dress(p, spec.robe, spec.robe, spec.hair);
+  robe(p, spec.robe, ['#e8c040', '#f4efe4', '#c8302a'][i], true);
   p.root.scale.setScalar(1.08);
-  const head = p.parts.head;
+  const head = bareHead(p).parts.head;
   // 面：顔の前に大きな面。目と口は黒く、牙
   const mask = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 10), mat(spec.face));
   mask.scale.set(1, 1.15, 0.7);
@@ -523,6 +527,9 @@ export class Festivals {
     const onis = [0, 1, 2].map((i) => {
       const p = oni(r, i);
       p.s = L * (0.2 + i * 0.3); p.dir = i % 2 ? 1 : -1; p.hitCool = 0; p.swing = 0;
+      // はじめから商店街の道の上に（原点＝空き家の部屋の中から歩きだしていた）
+      const q = along(path, cum, p.s);
+      p.root.position.set(q.x, surfaceY(q.x, q.z), q.z);
       g.add(p.root);
       return p;
     });
@@ -575,7 +582,7 @@ export class Festivals {
         p.root.rotation.y = q.ang;
         const sw = Math.sin(t * 4 + p.s);
         p.parts.armL.rotation.x = -1.6 + sw * 0.9; p.parts.armR.rotation.x = -1.6 - sw * 0.9;
-        p.parts.legL.rotation.x = sw * 0.4; p.parts.legR.rotation.x = -sw * 0.4;
+        stride(p.parts, t * 4 + p.s, 0.8);
         p.root.visible = day;
       }
       // 太鼓の音（行列が近いとき）
@@ -626,7 +633,7 @@ export class Festivals {
         }
         o.swing = Math.max(0, o.swing - dt * 1.5);
         const w = Math.sin(t * 5 + o.s);
-        o.parts.legL.rotation.x = moving ? w * 0.45 : 0; o.parts.legR.rotation.x = moving ? -w * 0.45 : 0;
+        stride(o.parts, t * 5 + o.s, moving ? 0.9 : 0.12);
         o.parts.armR.rotation.x = o.swing > 0 ? -2.6 + (1 - o.swing) * 2.4 : -0.6 + Math.sin(t * 2 + o.s) * 0.4;
         o.parts.armL.rotation.x = -w * 0.3;
       }
@@ -638,7 +645,7 @@ export class Festivals {
         const q = along(bc.path, bc.cum, mk.s);
         mk.group.position.set(q.x, surfaceY(q.x, q.z) + Math.abs(Math.sin(t * 2.4)) * 0.12, q.z);
         mk.group.rotation.y = q.ang;
-        for (const p of mk.bearers) { const w = Math.sin(t * 4.8 + p.root.position.x); p.parts.legL.rotation.x = w * 0.4; p.parts.legR.rotation.x = -w * 0.4; }
+        for (const p of mk.bearers) stride(p.parts, t * 4.8 + p.root.position.x, 0.8);
       }
     }
   }

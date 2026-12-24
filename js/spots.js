@@ -1,6 +1,6 @@
 // 地図から飛べる場所の一覧（分類つき）と、お気に入りの場所。
 // townMap.js の PLACES は、家の置き場所などを決めるのにも使うので、増やす分はここに分けておく
-import { DATA, PLACES, ROADS, KOJI, POIS, nearestRoad, samplePath, terrainY, inBuilding, inSolid, placeName } from './townMap.js';
+import { PLACES, ROADS, KOJI, POIS, nearestRoad, samplePath, terrainY, inBuilding, inSolid, placeName } from './townMap.js';
 import { TEMPLE_FRONTS, TEMPLE_GATES, TEMPLE_SIGNS } from './town.js';
 
 export const CATEGORIES = [
@@ -65,8 +65,7 @@ export function spots(lampPositions = []) {
   const frontView = (n) => { const f = TEMPLE_FRONTS.get(n); if (f) add('sight', viewSpot(n, f.x, f.z, 12, 1.5, f)); else view('sight', n, n, 20, 8); };
   view('sight', '尾道城', '尾道城', 46, 15);
   view('sight', '尾道市立美術館', '尾道市立美術館', 44, 24);
-  const u2 = DATA.buildings.find((b) => b.n === 'ONOMICHI U2');
-  if (u2) { let x = 0, z = 0; const n = u2.p.length / 2; for (let k = 0; k < u2.p.length; k += 2) { x += u2.p[k] / n; z += u2.p[k + 1] / n; } add('sight', viewSpot('ONOMICHI U2', x, z, 48, 24)); }
+  { const f = TEMPLE_FRONTS.get('ONOMICHI U2'); if (f) add('sight', viewSpot('ONOMICHI U2', f.x, f.z, 17, 3, f)); }
   frontView('おのみち歴史博物館');
   frontView('おのみち映画資料館');
   // 古寺めぐりの寺：本堂の正面が見える道に立つ

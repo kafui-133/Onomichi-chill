@@ -7,7 +7,8 @@ import { ONOMICHI } from './look.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, glowTexture, seededRandom, speckle } from './util.js';
 import { quality } from './quality.js';
-import { buildPerson, geos as personGeos } from './people.js';
+import { buildPerson } from './people.js';
+import { geos as personGeos } from './personModel.js';
 import { lam, buildSignAtlas, buildRetroSignAtlas, buildShopInteriorAtlas, SHOP_INTERIOR_KINDS, labelTexture, QuadBatch, instancedBoxes, instancedChunks, windowMaterial, boxWallMaterial, grassTexture, shopGlass, shopWindowTexture } from './townKit.js';
 import {
   DATA, SEA_Y, BOUNDS, terrainY, groundY, surfaceY, addTread, addSolid, inSolid, walkable, ROADS, OTHER_ROADS, ARCADE_ROADS, nearAnyRoad, samplePath, roadLength, pointAlong,
@@ -322,22 +323,14 @@ function bronzeFigure(mat, pose, seed) {
   const { root, parts } = p;
   const body = parts.torso.parent;
   root.traverse((o) => { if (o.isMesh) { o.material = mat; o.castShadow = true; } });
+  // 顔と髪は、銅の色に、浮き彫りのような濃淡をかける
+  const relief = lam(mat.color.getHex(), { map: p.faceAs('#ffffff', '#a8a8a8').map });
+  parts.head.children[0].material = relief;
+  root.userData.bronze = true;
   // 帽子などの小物は外す（髪はのこす）
   parts.head.children.filter((c) => c.isGroup).forEach((c) => parts.head.remove(c));
-  const shin = (L, ang) => {
-    // ひざから下：もも（脚の上半分）を前へ、すねを下へ
-    const leg = L.children[0];
-    leg.scale.y = 0.55;
-    const sh = new THREE.Mesh(personGeos().leg, mat);
-    sh.castShadow = true;
-    sh.scale.y = 0.55;
-    sh.position.set(0, -0.43, 0);
-    sh.rotation.x = ang;
-    L.add(sh);
-    const shoe = L.children[1];
-    shoe.position.set(0, -0.43 - Math.cos(ang) * 0.44, Math.sin(ang) * 0.44 + 0.04);
-    shoe.rotation.x = ang;
-  };
+  parts.bag?.removeFromParent();
+  const shin = (L, ang) => { L.userData.knee.rotation.x = ang; L.userData.foot.rotation.x = 0; };   // ひざから下
   if (pose === 'stand') {
     parts.armR.rotation.x = -1.35; parts.armR.rotation.z = -0.15;   // 海の向こうを指す
     parts.head.rotation.y = -0.15;
@@ -647,6 +640,7 @@ export class Town {
   /** 遠くの小物を隠す（カメラの位置から。数フレームに1回で十分） */
   cullDetails(cam) {
     this.swapLOD(cam);
+    this._nearGrass(cam);
     if (!this.detailMeshes) return;
     for (const m of this.detailMeshes) {
       const d = m.userData.detail;
@@ -2890,7 +2884,9 @@ export class Town {
     const gp = [], gn = [], gu = [];
     for (let k = 0; k < 3; k++) {
       const a = (k / 3) * Math.PI + 0.3, c = Math.cos(a) * 0.95, s2 = Math.sin(a) * 0.95;
-      const q = [[-c, 0, -s2], [c, 0, s2], [c, 1, s2], [-c, 1, -s2]], t = [[0, 0.01], [1, 0.01], [1, 1], [0, 1]];
+      // 尾道の見た目では、株の絵が2つならんでいる。板ごとに絵と向きを変え、上を少し倒して、上から見ても線にならないように
+      const lx = ONOMICHI ? -s2 * 0.3 * (k === 1 ? -1 : 1) : 0, lz = ONOMICHI ? c * 0.3 * (k === 1 ? -1 : 1) : 0, [u0, u1] = ONOMICHI ? [[0.002, 0.498], [0.502, 0.998], [0.498, 0.002]][k] : [0, 1];
+      const q = [[-c - lx * 0.3, 0, -s2 - lz * 0.3], [c - lx * 0.3, 0, s2 - lz * 0.3], [c + lx, 1, s2 + lz], [-c + lx, 1, -s2 + lz]], t = [[u0, 0.01], [u1, 0.01], [u1, 0.995], [u0, 0.995]];
       for (const i of ONOMICHI ? [0, 1, 2, 0, 2, 3] : [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]) { gp.push(...q[i]); gn.push(0, 1, 0); gu.push(...t[i]); }
     }
     const grassGeo = new THREE.BufferGeometry();
@@ -2901,6 +2897,70 @@ export class Town {
     this.grassMat = ONOMICHI ? leafMaterial('tuft', 0.05) : lam(0xffffff, { map: grassTexture(), alphaTest: 0.4 });
     if (tufts.length) this.group.add(instancedChunks(clearTenman(tufts), this.grassMat, { detail: 70, cast: false, receive: true, geo: grassGeo }, 60));
     if (flowers.length) this.group.add(instancedChunks(flowers, lam(0xffffff), { detail: 50, cast: false, receive: false, geo: new THREE.IcosahedronGeometry(1, 0) }, 60));
+  }
+
+  /** 短い芝のひとかたまり（幅1m・高さ1m の単位の形と、材質） */
+  _turf() {
+    if (!this.turf) {
+      const p = [], nn = [], uv = [];
+      for (let k = 0; k < 3; k++) {   // 芝の帯を3枚、向きを変えて少し倒す
+        const a = k * 1.05, c = Math.cos(a) * 0.5, s = Math.sin(a) * 0.5, l = k === 1 ? -0.12 : 0.12, ox = -s * 0.3 * (k - 1), oz = c * 0.3 * (k - 1), f = k === 1;
+        const q = [[ox - c, 0, oz - s], [ox + c, 0, oz + s], [ox + c - s * l, 1, oz + s + c * l], [ox - c - s * l, 1, oz - s + c * l]], t = [[f ? 1 : 0, 0.01], [f ? 0 : 1, 0.01], [f ? 0 : 1, 0.99], [f ? 1 : 0, 0.99]];
+        for (const i of [0, 1, 2, 0, 2, 3]) { p.push(...q[i]); nn.push(0, 1, 0); uv.push(...t[i]); }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nn, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      this.turf = { geo, mat: leafMaterial('turf', 0.012) };
+    }
+    return this.turf;
+  }
+
+  /**
+   * 足もとの短い草：歩いている人のまわりだけに生やす（尾道の見た目だけ）。場所は 0.58m のマスごとに決まっているので、
+   * 戻ってくれば同じ草がある。ふちでは小さくして、急に出たり消えたりしないようにする
+   */
+  _nearGrass(cam) {
+    if (!ONOMICHI || !this.grassGeo) return;
+    let N = this.lawn;
+    if (!N) {
+      const R = quality.name === 'low' ? 8 : quality.name === 'medium' ? 11 : 14, S = 0.58;
+      const { geo, mat } = this._turf();
+      const mesh = new THREE.InstancedMesh(geo, mat, Math.ceil(Math.PI * (R / S + 2) ** 2));
+      mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.count = 0;
+      mesh.setColorAt(0, new THREE.Color(1, 1, 1));   // 色の場所を、はじめに用意しておく
+      this.group.add(mesh);
+      N = this.lawn = { mesh, R, S, x: 1e9, z: 1e9, cells: new Map(), m: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler(), p: new THREE.Vector3(), s: new THREE.Vector3(), c: new THREE.Color(), up: new THREE.Vector3(0, 1, 0) };
+    }
+    if (Math.hypot(cam.x - N.x, cam.z - N.z) < 0.7) return;
+    N.x = cam.x; N.z = cam.z;
+    if (N.cells.size > 6000) N.cells.clear();
+    const hash = (i, j, k) => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); };
+    const { R, S, mesh, cells } = N;
+    let n = 0;
+    for (let i = Math.floor((cam.x - R) / S); i <= (cam.x + R) / S; i++) for (let j = Math.floor((cam.z - R) / S); j <= (cam.z + R) / S; j++) {
+      const key = i * 100003 + j;
+      let g = cells.get(key);
+      if (g === undefined) {
+        const x = (i + hash(i, j, 1)) * S, z = (j + hash(i, j, 2)) * S, y = terrainY(x, z);
+        const lush = 0.5 + 0.5 * Math.sin(x * 0.55 + 1.3 * Math.sin(z * 0.37)) * Math.sin(z * 0.61 + 0.8);   // 茂ったところと、まばらなところ
+        const D = DATA.dem, T = 32 * D.step, cx = D.x0 + (Math.floor((x - D.x0) / T) + 0.5) * T, cz = D.z0 + (Math.floor((z - D.z0) / T) + 0.5) * T;   // 地面の網目が細かい区域だけ（_terrain と同じ条件）
+        const ok = y - SEA_Y > 7 && Math.abs(cx) < 760 && cz > -760 && onOnomichiSide(cx, cz + 60) && hash(i, j, 3) < 0.5 + 0.6 * lush && Math.hypot(x, z) > 12 && onOnomichiSide(x, z) && !nearAnyRoad(x, z, 0.25) && !inBuilding(x, z) && !inSolid(x, z) && !inPrecinct(x, z, 0) && !nearRail(x, z, 3)
+          && Math.abs(surfaceY(x, z) - y) < 0.05 && Math.abs(terrainY(x + 1, z) - terrainY(x - 1, z)) + Math.abs(terrainY(x, z + 1) - terrainY(x, z - 1)) < 2.4;
+        g = ok ? { x, y: y - 0.18, z, ry: hash(i, j, 4) * 6.3, s: 0.8 + 0.5 * hash(i, j, 5), h: (0.13 + 0.1 * hash(i, j, 6)) * (0.7 + 0.5 * lush), hue: 0.165 + 0.06 * lush + 0.02 * hash(i, j, 7), l: 0.42 + 0.1 * hash(i, j, 8) } : null;
+        // 坂のかたむきに合わせて寝かせる
+        if (g) g.q = new THREE.Quaternion().setFromUnitVectors(N.up, N.p.set(terrainY(x - 0.6, z) - terrainY(x + 0.6, z), 1.2, terrainY(x, z - 0.6) - terrainY(x, z + 0.6)).normalize()).multiply(N.q.setFromEuler(N.e.set(0, g.ry, 0)));
+        cells.set(key, g);
+      }
+      if (!g) continue;
+      const d = Math.hypot(g.x - cam.x, g.z - cam.z);
+      if (d > R) continue;
+      const k = Math.min(1, (R - d) / (R * 0.35));
+      N.m.compose(N.p.set(g.x, g.y, g.z), g.q, N.s.set(g.s, g.h * k + 0.001, g.s));
+      mesh.setMatrixAt(n, N.m);
+      mesh.setColorAt(n++, N.c.setHSL(g.hue, 0.32, g.l));
+    }
+    mesh.count = n; mesh.visible = n > 0;
+    mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
   }
 
   /** 空き家の外観：石垣の土台、瓦屋根、戸口 */
@@ -4972,16 +5032,24 @@ export class Town {
           // テーブルと椅子
           const tx = gx + nx * 3.2, tz = gz + nz * 3.2;
           items.push({ x: tx, y: y + 0.95, z: tz, sx: 1.2, sy: 0.06, sz: 0.8, ry: -ang, color: '#e8e4dc' });
-          items.push({ x: tx, y: y + 0.6, z: tz, sx: 0.08, sy: 0.7, sz: 0.08, color: '#3a3a3a' });
-          for (const sd of [-1, 1]) items.push({ x: tx + Math.cos(ang) * sd * 0.9, y: y + 0.5, z: tz + Math.sin(ang) * sd * 0.9, sx: 0.45, sy: 0.08, sz: 0.45, color: '#3a3a3a' });
+          // 細い鉄の脚と、背のある木の椅子
+          const at = (u2, v2, yy, sx, sy, sz, color) => items.push({ x: tx + Math.cos(ang) * u2 + nx * v2, y: y + 0.24 + yy, z: tz + Math.sin(ang) * u2 + nz * v2, sx, sy, sz, ry: -ang, color });
+          for (const sd of [-1, 1]) {
+            for (const v2 of [-0.33, 0.33]) at(sd * 0.52, v2, 0.34, 0.04, 0.68, 0.04, '#2e3032');
+            at(sd * 0.92, 0, 0.45, 0.42, 0.04, 0.42, '#a47a4e');
+            for (const e of [-1, 1]) for (const v2 of [-0.18, 0.18]) at(sd * 0.92 + e * 0.18, v2, e === sd ? 0.44 : 0.22, 0.035, e === sd ? 0.88 : 0.44, 0.035, '#2e3032');
+            for (const yy of [0.66, 0.8]) at(sd * 1.1, 0, yy, 0.03, 0.09, 0.4, '#a47a4e');
+          }
         }
         // 自転車（サイクリストのホテルなので、ずらりと）
+        const bikes = [], G = personGeos();
         for (let k = 0; k < 6; k++) {
           const u = -dl / 2 + 1.5 + k * 0.9, bx3 = a0.mx + Math.cos(ang) * u + nx * 1.3, bz3 = a0.mz + Math.sin(ang) * u + nz * 1.3;
-          items.push({ x: bx3, y: y + 0.6, z: bz3, sx: 0.06, sy: 0.5, sz: 1.6, ry: -ang + Math.PI / 2, color: ['#c8302a', '#2a5aa8', '#e8e4dc', '#3a3a3a'][k % 4] });
-          items.push({ x: bx3, y: y + 0.38, z: bz3, sx: 0.04, sy: 0.65, sz: 0.65, ry: -ang + Math.PI / 2, color: '#222' });
+          bikes.push({ x: bx3, y: y + 0.24, z: bz3, sx: 1, sy: 1, sz: 1, ry: Math.atan2(nx, nz) + 0.12, rz: 0.1, color: ['#c8302a', '#2a5aa8', '#e8e4dc', '#3a3a3a'][k % 4] });
         }
-        this.group.add(instancedChunks(items, lam(0xffffff)));
+        // 着いたときは、館名とデッキのある海側の正面から見る
+        TEMPLE_FRONTS.set('ONOMICHI U2', { x: a0.mx + nx * 3, z: a0.mz + nz * 3, nx, nz, y });
+        this.group.add(instancedChunks(items, lam(0xffffff)), instancedChunks(bikes, lam(0xffffff, { plain: true }), { detail: 90, geo: G.frame }), instancedChunks(bikes.map(({ color, ...b }) => b), lam(0x1e1e20, { plain: true }), { detail: 90, geo: G.blackRoad }));
         // Blender で作った倉庫（assets/models/u2.glb）を、地図の輪郭の大きさに合わせて建てる。正面（+Z）を海へ。
         // 読めないときのために、同じ大きさの簡単な箱を先に置いておく
         if (USE_MODELS) {
@@ -6248,7 +6316,7 @@ export class Town {
     const lawnTex = canvasTexture(256, 256, (g, w, h) => { const q = seededRandom('lawn'); g.fillStyle = '#d8d8d0'; g.fillRect(0, 0, w, h); for (let k = 0; k < 5200; k++) { const v = 150 + q() * 105; g.strokeStyle = `rgba(${v},${v},${v * 0.86},0.6)`; const x = q() * w, y = q() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (q() - 0.5) * 5, y - 3 - q() * 5); g.stroke(); } });
     const lawnMesh = new THREE.Mesh(lawnTb.build(), surf('soil', { vertexColors: true, map: lawnTex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.7, polygonOffsetUnits: -1 }, { by: 'xz', tone: 0.6, keep: true }));
     lawnMesh.receiveShadow = true;
-    this.group.add(lawnMesh, instancedChunks(blades, this.grassMat, { detail: 55, cast: false, geo: this.grassGeo }, 40));
+    this.group.add(lawnMesh, ONOMICHI ? instancedChunks(blades.map((b) => ({ ...b, y: b.y - 0.02, sx: 1.15, sz: 1.15 })), this._turf().mat, { detail: 55, cast: false, geo: this._turf().geo }, 40) : instancedChunks(blades, this.grassMat, { detail: 55, cast: false, geo: this.grassGeo }, 40));
     const ground = new THREE.Mesh(tb.build(), surf('pave', { vertexColors: true, map: pavingTexture('plaza'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -0.7, polygonOffsetUnits: -1 }, { by: 'xz', gain: 0.95, tone: 0.8 }));
     ground.receiveShadow = true;
     this.group.add(ground);

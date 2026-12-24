@@ -6,7 +6,7 @@ import { clamp, lerp } from './util.js';
 import { addFur } from './lookMaterials.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+export const step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const hash = (x, y, z) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
 function noise(x, y, z) {
   const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), f = x - i, g = y - j, h = z - k;
@@ -34,7 +34,7 @@ const rgb = (c) => new THREE.Color(`rgb(${c.map(Math.round)})`);
 
 const cache = new Map();
 /** 一度作ったものを使いまわす */
-const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
+export const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 /** 画素ごとに色を決めて、テクスチャを作る。f(u, v, i) → [r, g, b] */
 function paint(w, h, f) {
   const c = document.createElement('canvas');
@@ -77,8 +77,8 @@ function pelt(name, w, h, f, coat) {
 const DOT = [150, 96, 60];
 
 // ---------- 球面を、いくつかの楕円球をなめらかにつないだ形まで、ふくらませる ----------
-const ell = (p, c, r) => { const x = (p.x - c[0]) / r[0], y = (p.y - c[1]) / r[1], z = (p.z - c[2]) / r[2]; return (Math.hypot(x, y, z) - 1) * Math.min(r[0], r[1], r[2]); };
-const smin = (a, b, k) => { const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1); return b + (a - b) * h - k * h * (1 - h); };
+export const ell = (p, c, r) => { const x = (p.x - c[0]) / r[0], y = (p.y - c[1]) / r[1], z = (p.z - c[2]) / r[2]; return (Math.hypot(x, y, z) - 1) * Math.min(r[0], r[1], r[2]); };
+export const smin = (a, b, k) => { const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1); return b + (a - b) * h - k * h * (1 - h); };
 /** 中心 o から向き d へ、形の表面までの点 */
 function surface(sdf, o, d, far) {
   let a = far;
@@ -89,10 +89,10 @@ function surface(sdf, o, d, far) {
   return d.clone().multiplyScalar(a).add(o);
 }
 // 顔の正面に画素を多く使う UV（u=0.5 が正面）
-const warpU = (a) => { const t = a / Math.PI; return 0.5 + 0.5 * t * (2 - Math.abs(t)); };
+export const warpU = (a) => { const t = a / Math.PI; return 0.5 + 0.5 * t * (2 - Math.abs(t)); };
 const unwarpU = (u) => { const s = (u - 0.5) * 2, t = 1 - Math.sqrt(1 - Math.min(1, Math.abs(s))); return Math.sign(s) * t * Math.PI; };
 /** 経線 nu × 緯線 nv の球を、sdf の表面へ */
-function blob(sdf, o, far, nu, nv) {
+export function blob(sdf, o, far, nu, nv) {
   const pos = [], uv = [], idx = [];
   for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
     const u = i / nu, v = j / nv, a = unwarpU(u), e = (v - 0.5) * Math.PI;
