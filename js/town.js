@@ -449,6 +449,7 @@ export class Town {
     this._smallShrines();
     this._jodoji();
     this._moreHouses();
+    this._moreGreen();
     this._train();
     this._mergeStatic();
     if (ONOMICHI) this._tileLarge();
@@ -2048,13 +2049,59 @@ export class Town {
   /** 足した家の庭まわり：道に向いた側の塀か生け垣（玄関の前はあける）、門柱、庭木、鉢植え、室外機 */
   _yards(list) {
     let r = null;
-    const boxes = [], hedge = [], crowns = [], solid = [];
+    const boxes = [], hedge = [], crowns = [], solid = [], fronts = [], tufts = [];
+    const DOOR = ['#5a3e2c', '#3e2e24', '#6a6a66', '#7a5a3a', '#4a5a52'], CLOTH = ['#f4f2ee', '#dfe6ee', '#9fb6cc', '#e8c8c0', '#c8d2b0', '#6f7f98'];
     const BLOCK = ['#c9c5bb', '#b8b3a8', '#d6d0c2', '#a89a86'], POT = ['#b0563a', '#8a5a3a', '#6a7a8a', '#c8b89a'];
     for (const h of list) {
       r = seededRandom(`yard${Math.round(h.x * 10)},${Math.round(h.z * 10)}`);   // 家ごとに決める（画質や、まわりの家の数で変わらないように）
       const c = Math.cos(h.rot), sn = Math.sin(h.rot), at = (lx, lz) => [h.x + lx * c + lz * sn, h.z - lx * sn + lz * c];
       const ok = (x, z, m) => !roadNear(x, z, m) && !inSolid(x, z) && !inBuilding(x, z);
-      const kind = r(), gap = (r() - 0.5) * (h.w - 3), front = h.d / 2 + 1.05, tone = BLOCK[Math.floor(r() * 4)], leafy = kind < 0.32, wall = kind >= 0.32 && kind < 0.62;
+      let gap = (r() - 0.5) * (h.w - 3);
+      const kind = r(), front = h.d / 2 + 1.05, tone = BLOCK[Math.floor(r() * 4)], leafy = kind < 0.32, wall = kind >= 0.32 && kind < 0.62;
+      const hash = (k) => { const t = Math.sin(h.x * 12.99 + h.z * 78.23 + k * 37.7) * 43758.5; return t - Math.floor(t); };
+      const g0 = h.y + 3, put = (lx, y, lz, sx, sy, sz, color) => { const [x, z] = at(lx, lz); fronts.push({ x, y, z, sx, sy, sz, ry: h.rot, color }); };
+      const level = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 1.3]].map(([a, b]) => groundY(...at(a * h.w / 2, b * h.d / 2))), flat = Math.max(...level) - Math.min(...level) < 0.45 && Math.abs(level[4] - g0) < 0.3;
+      if (flat) {
+        // 表の玄関：1階の窓の1つのところに（窓は扉のうしろに隠れる）。引き違いの格子戸か、片開きの扉。上に小庇、横に表札・ポスト・灯り
+        const n = Math.max(1, Math.min(3, Math.floor(h.w / 2.6))), slot = Math.min(n - 1, Math.floor(hash(21) * n)), f = h.d / 2, y = level[4], dc = DOOR[Math.floor(hash(22) * 5)];
+        gap = ((slot + 0.5) / n - 0.5) * h.w * 0.8;
+        const old = /^#(6b5543|5a4a3c|8a6a4e)$/.test(h.wall) || hash(23) < 0.35, W = 1.66;
+        put(gap, y + 1.06, f + 0.05, W, 2.16, 0.1, old ? '#4a3a2c' : '#c9c6be');
+        if (old) {
+          put(gap, y + 1.04, f + 0.105, W - 0.16, 1.96, 0.03, '#b9c2bd');
+          for (let k = -4; k <= 4; k++) put(gap + k * (W - 0.2) / 8, y + 1.04, f + 0.13, k === 0 ? 0.09 : 0.035, 1.96, 0.03, dc);
+          put(gap, y + 0.4, f + 0.13, W - 0.16, 0.5, 0.035, dc);
+        } else {
+          put(gap - 0.24, y + 1.04, f + 0.11, 1.0, 1.98, 0.04, dc);
+          put(gap + 0.5, y + 1.04, f + 0.11, 0.36, 1.98, 0.03, '#9fb0b6');
+          put(gap + 0.16, y + 1.0, f + 0.15, 0.04, 0.34, 0.05, '#d8d8d4');
+        }
+        put(gap, y + 0.05, f + 0.42, W + 0.3, 0.12, 0.7, '#a8a39a');
+        if (h.h - 3 <= 5) { put(gap, y + 2.36, f + 0.42, W + 0.5, 0.08, 0.86, h.roof); }
+        const sd = gap > 0 ? -1 : 1;
+        put(gap + sd * 1.0, y + 1.55, f + 0.03, 0.14, 0.3, 0.04, '#efe8d8');
+        put(gap + sd * 1.05, y + 1.12, f + 0.1, 0.34, 0.26, 0.16, ['#8a2f28', '#3c4a44', '#c8c8c4'][Math.floor(hash(24) * 3)]);
+        put(gap + sd * 1.0, y + 2.02, f + 0.08, 0.13, 0.2, 0.14, '#f2e6c8');
+        // 2階のベランダと洗濯物
+        if (!old && h.h - 3 > 5.9 && hash(25) < 0.55) {
+          const bw = h.w * 0.62, bx = (hash(26) - 0.5) * (h.w - bw - 0.3), by = g0 + 3.32, rail = hash(27) < 0.5;
+          put(bx, by, f + 0.5, bw, 0.14, 1.0, '#c4c1b8');
+          if (rail) { for (let u = -bw / 2 + 0.06; u <= bw / 2; u += 0.24) put(bx + u, by + 0.5, f + 0.97, 0.04, 0.9, 0.04, '#d6d6d2'); put(bx, by + 0.96, f + 0.97, bw, 0.06, 0.07, '#e2e2de'); }
+          else put(bx, by + 0.48, f + 0.97, bw, 0.86, 0.06, ['#d9d4c6', '#b9c4c6', '#c8b8a0'][Math.floor(hash(28) * 3)]);
+          for (const e of [-1, 1]) put(bx + e * (bw / 2 - 0.03), by + 0.48, f + 0.5, 0.05, rail ? 0.06 : 0.86, 0.95, '#d2d0c8');
+          if (hash(29) < 0.7) {
+            put(bx, by + 1.62, f + 0.72, bw * 0.92, 0.035, 0.035, '#b8bcc0');
+            for (const e of [-1, 1]) put(bx + e * bw * 0.44, by + 1.62, f + 0.36, 0.04, 0.04, 0.74, '#b8bcc0');
+            let u = -bw * 0.4; for (let k = 0; u < bw * 0.38; k++) { const cw = 0.3 + hash(30 + k) * 0.5, ch = 0.4 + hash(40 + k) * 0.4; if (hash(50 + k) < 0.8) put(bx + u + cw / 2, by + 1.6 - ch / 2, f + 0.72, cw, ch, 0.025, CLOTH[Math.floor(hash(60 + k) * 6)]); u += cw + 0.1; }
+          }
+        }
+      }
+      // 壁ぎわの草（ところどころ）
+      for (let k = 0; k < 5; k++) {
+        if (hash(70 + k) < 0.45) continue;
+        const e = Math.floor(hash(75 + k) * 3), t = hash(80 + k) * 2 - 1, [lx, lz] = e === 0 ? [t * h.w / 2, -h.d / 2 - 0.16] : [(e === 1 ? 1 : -1) * (h.w / 2 + 0.16), t * h.d / 2], [x, z] = at(lx, lz), s2 = 0.2 + hash(85 + k) * 0.2;
+        if (Math.abs(groundY(x, z) - g0) < 0.25 && !roadNear(x, z, 0.1)) tufts.push({ x, y: groundY(x, z) - 0.02, z, sx: s2, sy: s2, sz: s2, ry: k, color: new THREE.Color().setHSL(0.22 + hash(90 + k) * 0.06, 0.32, 0.32) });
+      }
       if (leafy || wall) for (let u = -h.w / 2 + 0.45; u < h.w / 2; u += 0.9) {
         if (Math.abs(u - gap) < 1.0) continue;
         const [x, z] = at(u, front);
@@ -2069,12 +2116,13 @@ export class Town {
       // 鉢植え（表の壁ぎわ）
       if (r() < 0.5) for (let k = 0; k < 2 + Math.floor(r() * 2); k++) {
         const [x, z] = at((r() - 0.5) * h.w * 0.8, h.d / 2 + 0.42), y = groundY(x, z), s2 = 0.24 + r() * 0.14;
-        if (roadNear(x, z, 0.1)) continue;
+        if (roadNear(x, z, 0.1) || !flat || Math.abs(y - g0) > 0.3) continue;   // 石垣の家では浮いて見えるので置かない
+        { const lx = (x - h.x) * c - (z - h.z) * sn; if (Math.abs(lx - gap) < 1.15) continue; }   // 玄関の前はあける
         boxes.push({ x, y: y + s2 / 2, z, sx: s2, sy: s2, sz: s2, ry: h.rot, color: POT[Math.floor(r() * 4)] });
         hedge.push({ x, y: y + s2 + 0.16, z, sx: s2 * 1.5, sy: 0.4, sz: s2 * 1.5, ry: r() * 6, color: r() < 0.3 ? ['#d84a6a', '#f0c030', '#e8e4f0'][Math.floor(r() * 3)] : '#4f7c3e' });
       }
       // 室外機（横の壁ぎわ）
-      if (r() < 0.45) { const sd = r() < 0.5 ? 1 : -1, [x, z] = at(sd * (h.w / 2 + 0.3), -h.d * 0.25), y = groundY(x, z); if (!roadNear(x, z, 0.1)) boxes.push({ x, y: y + 0.36, z, sx: 0.3, sy: 0.6, sz: 0.8, ry: h.rot, color: '#dcdcd6' }, { x: x + sd * 0.152 * c, y: y + 0.36, z: z - sd * 0.152 * sn, sx: 0.02, sy: 0.44, sz: 0.44, ry: h.rot, color: '#8d9298' }); }
+      if (r() < 0.45) { r(); const sd = hash(1) < 0.5 ? -1 : 1, [x, z] = at(sd * (h.w / 2 + 0.3), -h.d * 0.25), y = groundY(x, z); if (!roadNear(x, z, 0.1)) boxes.push({ x, y: y + 0.36, z, sx: 0.3, sy: 0.6, sz: 0.8, ry: h.rot, color: '#dcdcd6' }, { x: x + sd * 0.152 * c, y: y + 0.36, z: z - sd * 0.152 * sn, sx: 0.02, sy: 0.44, sz: 0.44, ry: h.rot, color: '#8d9298' }); }
       // 庭木（家のかどの外。道・となりの家にかからないところだけ）
       if (r() < 0.3) {
         const s2 = 0.9 + r() * 0.6, [x, z] = at((r() < 0.5 ? 1 : -1) * (h.w / 2 + 0.9), (r() < 0.6 ? 1 : -1) * (h.d / 2 + 0.5)), y = groundY(x, z), H = 1.5 + r() * 0.9;
@@ -2085,7 +2133,65 @@ export class Town {
       }
     }
     for (const q of solid) addSolid(...q);
-    this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 90 }), this._leafy(hedge, 'ball', { detail: 90 }), this._leafy(crowns, 'crown', { detail: 220 }));
+    this.group.add(instancedChunks(boxes, lam(0xffffff), { detail: 90 }), this._leafy(hedge, 'ball', { detail: 90 }), this._leafy(crowns, 'crown', { detail: 220 }), instancedChunks(fronts, lam(0xffffff), { detail: 120 }), instancedChunks(tufts, this.grassMat, { detail: 45, cast: false, geo: this.grassGeo }));
+  }
+
+  /**
+   * 道ぞいの草むらと植え込み：草の株（_groundCover）が届いていない東・北の坂と、尾道城の山に。
+   * 道から見える範囲だけに、草の株、つつじ、すすき、小さな岩を置く（当たり判定なし。飾りだけ）
+   */
+  _moreGreen() {
+    const r = seededRandom('more-green'), tufts = [], shrubs = [], rocks = [], seen = new Set(), castle = POIS.find((q) => q.n === '尾道城');
+    const dens = 0.5 + 0.5 * quality.s.people, month = new Date().getMonth() + 1;
+    for (const road of ROADS) for (const p of samplePath(road.pts, 3)) {
+      if (terrainY(p.x, p.z) - SEA_Y < 6) continue;
+      for (const sd of [-1, 1]) for (let k = 0; k < 4; k++) {
+        const o = road.width / 2 + 0.5 + Math.pow(r(), 1.5) * 17, u = (r() - 0.5) * 3, kind = r(), a = r(), b2 = r();
+        const x = p.x - Math.sin(p.angle) * sd * o + Math.cos(p.angle) * u, z = p.z + Math.cos(p.angle) * sd * o + Math.sin(p.angle) * u;
+        const nearCastle = castle && Math.hypot(x - castle.x, z - castle.z) < 48;
+        if (!nearCastle && x > -700 && x < 650 && z > -760 && z < 260) continue;   // ここは _groundCover の受けもち
+        const cell = Math.floor(x / 1.1) * 100003 + Math.floor(z / 1.1);
+        if (seen.has(cell) || a > dens || !onOnomichiSide(x, z)) continue;
+        const y = terrainY(x, z);
+        if (y - SEA_Y < 7.5 || roadNear(x, z, 0.4) || inBuilding(x, z) || inSolid(x, z) || nearRail(x, z, 3) || (!nearCastle && inPrecinct(x, z, 0))) continue;
+        seen.add(cell);
+        const s2 = 0.3 + b2 * 0.36;
+        if (kind < 0.8) tufts.push({ x, y: y - 0.05, z, sx: s2, sy: s2 * (0.8 + a * 0.6), sz: s2, ry: u * 3, color: new THREE.Color().setHSL(0.21 + b2 * 0.07, 0.3 + a * 0.12, 0.3 + b2 * 0.1) });
+        else if (kind < 0.86 && o > road.width / 2 + 1.5) for (let j = 0; j < 5; j++) tufts.push({ x: x + Math.cos(j * 2.4) * 0.09 * j, y: y - 0.08, z: z + Math.sin(j * 2.4) * 0.09 * j, sx: 0.3, sy: (1.15 + b2 * 0.4) * (1 - j * 0.12), sz: 0.3, ry: u + j, color: month >= 9 || month <= 1 ? '#d8c79a' : '#93a860' });   // すすき
+        else if (kind < 0.95 && o > road.width / 2 + 1.2 && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => inSolid(x + i * 0.8, z + j * 0.8) || roadNear(x + i * 0.8, z + j * 0.8, 0.1))) {
+          const w = 0.9 + b2 * 0.7;
+          shrubs.push({ x, y: y + w * 0.26, z, sx: w * 1.15, sy: w * 0.8, sz: w, ry: u * 2, color: month === 4 || month === 5 ? ['#c85a86', '#d88aa8', '#4d7a3c'][Math.floor(a / dens * 3)] : new THREE.Color().setHSL(0.27 + b2 * 0.05, 0.36, 0.19 + b2 * 0.07) });
+        } else if (kind >= 0.95) { const w = 0.35 + b2 * 0.5; rocks.push({ x, y: y - 0.1 - w * 0.12, z, sx: w, sy: w * 0.7, sz: w * 0.8, ry: u * 4, color: new THREE.Color().setHSL(0.1, 0.09, 0.2 + b2 * 0.09) }); }
+      }
+    }
+    // 美術館の裏と横の壁ぎわ：生け垣と、低い木。道・石段・ほかの物にかかるところは空ける
+    const M = this.museumBox, crowns = [], trunks = [];
+    if (M) {
+      const c = Math.cos(M.face), sn = Math.sin(M.face), at = (lx, lz) => [M.x + lx * c + lz * sn, M.z - lx * sn + lz * c];
+      const free = (x, z, m) => !roadNear(x, z, m) && !inSolid(x, z) && !inBuilding(x, z);
+      const row = (ax, az, bx, bz, ox, oz) => {
+        const L = Math.hypot(bx - ax, bz - az);
+        for (let t = 0.6, k = 0; t < L; t += 0.85, k++) {
+          const lx = ax + (bx - ax) * t / L, lz = az + (bz - az) * t / L, [x, z] = at(lx + ox * 0.75, lz + oz * 0.75), b = r(), a = r();
+          if (free(x, z, 0.5)) { const y = groundY(x, z); if (y < M.y + 4) shrubs.push({ x, y: y + 0.5, z, sx: 1.25, sy: 1.15 + b * 0.3, sz: 1.1, ry: a * 6, color: new THREE.Color().setHSL(0.28 + a * 0.04, 0.38, 0.19 + b * 0.05) }); }
+          if (k % 7 === 3) {
+            const [tx, tz] = at(lx + ox * 2.0, lz + oz * 2.0), H = 2.3 + b * 1.2, y = groundY(tx, tz), w = 1.7 + a * 0.8;
+            if (free(tx, tz, 1.3) && y < M.y + 4) { trunks.push({ x: tx, y: y + H / 2, z: tz, sx: 0.16, sy: H, sz: 0.16, color: '#5e4a38' }); crowns.push({ x: tx, y: y + H + w * 0.3, z: tz, sx: w, sy: w * 1.1, sz: w, ry: a * 6, color: new THREE.Color().setHSL(0.25 + a * 0.06, 0.36, 0.22 + b * 0.06) }); }
+          }
+        }
+      };
+      const A = M.along / 2, D = M.deep / 2;
+      row(-A, -D, A, -D, 0, -1); row(-A, -D, -A, D * 0.9, -1, 0); row(A, -D, A, D * 0.9, 1, 0);
+    }
+    this.group.add(instancedChunks(tufts, this.grassMat, { detail: 70, cast: false, receive: true, geo: this.grassGeo }), this._leafy(shrubs, 'ball', { detail: 110 }), this._leafy(crowns, 'crown', { detail: 260 }));
+    if (trunks.length) this.group.add(instancedChunks(trunks, this.barkMat, { detail: 260 }));
+    if (rocks.length) {
+      // 角のある自然石：玉を、頂点ごとに少しずつへこませる（同じ位置の頂点は同じだけ動かす）
+      const geo = new THREE.IcosahedronGeometry(0.7, 1), P = geo.attributes.position;
+      for (let i = 0; i < P.count; i++) { const x = P.getX(i), y = P.getY(i), z = P.getZ(i), t = Math.sin(Math.round(x * 50) * 1.7 + Math.round(y * 50) * 2.9 + Math.round(z * 50) * 4.3) * 43.7, k = 0.74 + (t - Math.floor(t)) * 0.36; P.setXYZ(i, x * k, y * k, z * k); }
+      geo.computeVertexNormals();
+      this.group.add(instancedChunks(rocks, lam(0xffffff), { detail: 60, geo }));
+    }
   }
 
   /** 小さな家を建てる：壁・屋根・窓・石垣の土台 */
@@ -4133,6 +4239,7 @@ export class Town {
           const hall = this._hall(7, 6, 3.6);
           hall.position.set(fit.x, Math.min(...[[-4, -4], [4, -4], [-4, 4], [4, 4]].map(([a, b]) => terrainY(fit.x + a, fit.z + b))) - 0.2, fit.z);
           hall.rotation.y = fit.yaw;
+          this._hallFront(hall, 7, 6);
           this.group.add(hall);
           addSolid(fit.x, fit.z, 8, 7, -fit.yaw);
         }
@@ -4333,6 +4440,24 @@ export class Town {
   }
 
   /** 木造の堂・社殿（低ポリゴン）：石の基壇、柱と壁、四方に軒の出た屋根（寄棟風）。正面は +Z */
+  /** お堂の正面：格子戸、縁側と高欄、石段、賽銭箱、鰐口の綱、軒下の白い提灯（飾りだけ） */
+  _hallFront(g, w, d) {
+    const b = [], add = (x, y, z, sx, sy, sz, color) => b.push({ x, y, z, sx, sy, sz, color }), f = d / 2;
+    for (const k of [-1, 0, 1]) {
+      const cx = k * w / 3, W = w / 3 - 0.34;
+      add(cx, 1.65, f + 0.03, W, 2.2, 0.06, '#e9e2d0');
+      for (let u = -5; u <= 5; u++) add(cx + u * W / 10, 1.65, f + 0.08, u % 5 ? 0.035 : 0.08, 2.2, 0.05, '#4a3526');
+      for (const y of [0.6, 1.15, 1.7, 2.25, 2.72]) add(cx, y, f + 0.08, W, 0.05, 0.05, '#4a3526');
+    }
+    add(0, 0.5, f + 0.42, w + 0.9, 0.1, 0.75, '#7a5c40');                                  // 縁側
+    for (const sd of [-1, 1]) { const L = w / 2 - 0.75, cx = sd * (w / 2 + 0.4 - L / 2); add(cx, 1.05, f + 0.74, L, 0.07, 0.07, '#5a3e2c'); add(cx, 0.8, f + 0.74, L, 0.05, 0.05, '#5a3e2c'); for (let u = 0; u <= 2; u++) add(cx + (u - 1) * L / 2, 0.8, f + 0.74, 0.08, 0.58, 0.08, '#5a3e2c'); }
+    for (let k = 0; k < 3; k++) add(0, 0.34 - k * 0.2, f + 0.98 + k * 0.32, 2.3, 0.22, 0.4, '#a49e92');   // 石段
+    add(0, 0.8, f + 0.45, 0.95, 0.5, 0.45, '#6a4c34'); for (let u = -3; u <= 3; u++) add(u * 0.13, 1.06, f + 0.45, 0.05, 0.04, 0.45, '#8a6a4a');   // 賽銭箱
+    add(0, 2.45, f + 0.5, 0.07, 1.5, 0.07, '#c8483a'); add(0, 3.25, f + 0.5, 0.36, 0.3, 0.16, '#a8873c');
+    for (const sd of [-1, 1]) { add(sd * w / 3, 3.2, f + 0.55, 0.36, 0.6, 0.36, '#f4efe2'); add(sd * w / 3, 3.52, f + 0.55, 0.26, 0.05, 0.26, '#2e2a28'); add(sd * w / 3, 2.88, f + 0.55, 0.26, 0.05, 0.26, '#2e2a28'); }
+    g.add(instancedBoxes(b, lam(0xffffff)));
+  }
+
   _hall(w, d, h, { wall = 0x5a3e2c, roof = 0x3c4148, plaster = 0xeae4d6, base = 0x9a9488 } = {}) {
     const g = new THREE.Group();
     const add = (geo, color, x, y, z) => { const m = new THREE.Mesh(geo, lam(color)); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
@@ -4840,6 +4965,7 @@ export class Town {
       sign.position.y = 3.6;
     });
     addSolid(cx, cz, Math.abs(Math.sin(face)) > 0.5 ? deep : along, Math.abs(Math.sin(face)) > 0.5 ? along : deep, 0);
+    this.museumBox = { x: cx, z: cz, y: yMin + 0.6, face, along, deep };
   }
 
   _pagodaGrounds(x, z) {
