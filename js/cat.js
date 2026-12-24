@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { canvasTexture, clamp, damp, lerp, seededRandom } from './util.js';
 import { SILL_Y } from './room.js';
 import { addFur, furNear } from './lookMaterials.js';
+import { buildKitten, placeNeck } from './catModel.js';
 
 export const LEVEL_THRESHOLDS = [0, 4, 10, 18];
 const STORAGE_KEY = 'onomichi-cat-affection';
@@ -258,6 +259,21 @@ const TAIL_CURVES = {
   belly: [[0, 0.2], [0, 0.2], [0, 0.15], [0, 0.1], [0, 0.1], [0, 0.1]],
   stretch: [[-0.1, 0], [-0.2, 0], [-0.25, 0], [-0.3, 0], [-0.25, 0.05], [-0.2, 0.1]],
 };
+// 作り直した体（ちゃとら）だけの姿勢：丸くなって、シッポを顔のほうへまわし、手をあごの下へ
+const KITTEN_POSES = { ...POSES, curl: {
+  body: { p: [0, 0.078, -0.01], r: [0, 0, 0], s: [0.14, 0.082, 0.155] },
+  head: { p: [0.052, 0.092, 0.125], r: [0.22, 0.55, 0.32] },
+  fl: { p: [0.085, 0.035, 0.09], r: [-1.35, 0.35, 0], s: [0.85, 0.85, 0.85], e: [2.2, 0.3, 0] },
+  fr: { p: [-0.02, 0.035, 0.1], r: [-1.4, 0.7, 0], s: [0.85, 0.85, 0.85], e: [1.6, 0.3, 0] },
+  bl: { p: [0.085, 0.045, -0.06], r: [0, 0.35, 0], s: [0.9, 0.9, 0.9], j: [-1.4, 2.75, -2.65] },
+  br: { p: [-0.075, 0.045, -0.06], r: [0, -0.2, 0], s: [0.9, 0.9, 0.9], j: [-1.4, 2.75, -2.65] },
+  tail: { p: [-0.02, 0.034, -0.165], r: [0, -1.4, 0] },
+}, belly: {   // 前足は胸の上で「おいで」の形に
+  ...POSES.belly,
+  fl: { p: [0.05, 0.12, 0.09], r: [-0.55, 0, 2.6], s: [0.82, 0.82, 0.82], e: [-1.5, 1.3, 0] },
+  fr: { p: [-0.055, 0.12, 0.09], r: [-0.45, 0, 3.05], s: [0.82, 0.82, 0.82], e: [-1.6, 1.4, 0] },
+} };
+const KITTEN_TAILS = { ...TAIL_CURVES, curl: [[0, -0.1], [0, -0.3], [0, -0.32], [0, -0.34], [0, -0.34], [0, -0.3]] };
 // 寝転んでいるポーズ（シッポで床をペシペシたたく）
 const LYING = new Set(['loaf', 'side', 'belly', 'curl']);
 
@@ -368,8 +384,10 @@ export class Cat {
     this._build();
     this.parts = { body: this.body, head: this.head, fl: this.legs.fl, fr: this.legs.fr, bl: this.legs.bl, br: this.legs.br, tail: this.tail };
     const spot = this._spot();
-    this.cur = JSON.parse(JSON.stringify(POSES[spot.pose]));
-    this.tailCur = TAIL_CURVES[spot.pose].map((a) => a.slice());
+    this.poses = this.neck ? KITTEN_POSES : POSES;
+    this.tails = this.neck ? KITTEN_TAILS : TAIL_CURVES;
+    this.cur = JSON.parse(JSON.stringify(this.poses[spot.pose]));
+    this.tailCur = this.tails[spot.pose].map((a) => a.slice());
     this.poseName = spot.pose;
     this.root.position.copy(spot.pos);
     this.heading = this.fixed ? this.fixed.heading : Math.PI;
@@ -529,6 +547,8 @@ export class Cat {
 
   _build() {
     const coat = this.coat;
+    // 家の猫（ちゃとら）は、作り直した体で
+    if (this.id === 'home') { buildKitten(this, { FRONT, HIND, traits: eyeTraits(coat, this.id) }); return; }
     const fur = new THREE.MeshStandardMaterial({ map: furTexture(coat, this.id), roughness: 0.95 });
     const furPlain = new THREE.MeshStandardMaterial({ color: coat.plain, roughness: 0.95 });
     const white = new THREE.MeshStandardMaterial({ color: 0xf2ebe0, roughness: 0.95 });
@@ -835,7 +855,7 @@ export class Cat {
     this.poseName = poseName;
 
     // ポーズのブレンド
-    const target = POSES[poseName];
+    const target = this.poses[poseName];
     const k = this.moving ? 8 : 3;
     for (const name in this.parts) {
       const c = this.cur[name], t = target[name];
@@ -844,11 +864,12 @@ export class Cat {
         for (let i = 0; i < 3; i++) c[key][i] = damp(c[key][i], t[key][i], k, dt);
       }
     }
-    const tc = TAIL_CURVES[poseName];
+    const tc = this.tails[poseName];
     this.tailCur.forEach((seg, i) => { seg[0] = damp(seg[0], tc[i][0], 3, dt); seg[1] = damp(seg[1], tc[i][1], 3, dt); });
 
     this._applyPose();
     this._animate(dt, elapsed, camera);
+    if (this.neck) placeNeck(this);
 
     // ゴロゴロは時間とともにおさまる。Lv4 は寝息のような小さいゴロゴロ
     const basePurr = this.level === 4 && !this.moving ? 0.35 : 0;
@@ -981,7 +1002,7 @@ export class Cat {
     this.blink = Math.max(0, this.blink - dt);
     let eyeOpen = this.blink > 0 ? 0.1 : 1;
     if (this.slowBlink > 0) eyeOpen = 0.15 + 0.85 * Math.abs(Math.cos((1 - this.slowBlink / 1.2) * Math.PI));
-    if (this.level === 3 && this.purr > 0.5) eyeOpen = Math.min(eyeOpen, 0.45);
+    if (this.level === 3 && this.purr > 0.5) eyeOpen = Math.min(eyeOpen, this.neck ? 0.04 : 0.45);   // ちゃとらは、目を細めて笑う
     if (this.poseName === 'curl') eyeOpen = 0.08;
     // ふだんは少しまぶたが下りている（猫ごとの重さ）。懐くほど、とろんとする
     const T = this.eyeTraits;
