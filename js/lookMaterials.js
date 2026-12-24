@@ -398,8 +398,8 @@ const FUR = { layers: 10, near: 3.2 };
 export function addFur(parts) {
   if (!ONOMICHI) return null;
   const mats = new Map(), shells = [], one = new THREE.Matrix4();
-  for (const [mesh, len, face = false] of parts) {
-    const key = mesh.material.uuid + len + face;
+  for (const [mesh, size, face = false, unit = 1] of parts) {   // unit：単位球で作って縮めている部品の、1 の大きさ（m）
+    const len = size / unit, key = mesh.material.uuid + len + face;
     if (!mats.has(key)) {
       const m = mesh.material.clone();
       m.onBeforeCompile = (sh) => {
@@ -407,14 +407,14 @@ export function addFur(parts) {
         sh.vertexShader = 'uniform float uLen;\nvarying float vH;\nvarying vec3 vQ;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
           vH = (float(gl_InstanceID) + 1.0) / ${FUR.layers}.0; vQ = position;
           float fLen = uLen;
-          ${face ? 'fLen *= smoothstep(0.017, 0.032, length(vec3(abs(position.x) - 0.03, position.y - 0.005, (position.z - 0.05) * 0.5))) * smoothstep(0.014, 0.03, length(position - vec3(0.0, -0.022, 0.066)));' : ''}
+          ${face === 'kitten' ? 'fLen *= smoothstep(0.0155, 0.025, length(vec3(abs(position.x) - 0.0315, position.y + 0.0035, (position.z - 0.05) * 0.4))) * (0.08 + 0.92 * smoothstep(0.02, 0.042, length(position - vec3(0.0, -0.033, 0.066))));' : face ? 'fLen *= smoothstep(0.017, 0.032, length(vec3(abs(position.x) - 0.03, position.y - 0.005, (position.z - 0.05) * 0.5))) * smoothstep(0.014, 0.03, length(position - vec3(0.0, -0.022, 0.066)));' : ''}
           transformed += normalize(normal + vec3(0.0, -0.45, -0.35) * vH) * vH * fLen;`);
         sh.fragmentShader = `varying float vH;\nvarying vec3 vQ;
           float fHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }\n` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-          if (fHash(floor(vQ * 620.0)) < vH * 0.93 + 0.04) discard;
-          diffuseColor.rgb *= mix(0.82, 1.1, vH) * (0.88 + 0.24 * fHash(floor(vQ * 160.0)));`);
+          if (fHash(floor(vQ * ${(620 * unit).toFixed(1)})) < vH * 0.93 + 0.04) discard;
+          diffuseColor.rgb *= mix(0.82, 1.1, vH) * (0.88 + 0.24 * fHash(floor(vQ * ${(160 * unit).toFixed(1)})));`);
       };
-      m.customProgramCacheKey = () => 'fur' + (face ? 1 : 0);
+      m.customProgramCacheKey = () => 'fur' + (face || 0) + unit + (m.map ? 'm' : '');
       mats.set(key, m);
     }
     const shell = new THREE.InstancedMesh(mesh.geometry, mats.get(key), FUR.layers);
