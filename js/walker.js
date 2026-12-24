@@ -37,13 +37,16 @@ export class Walker {
     window.addEventListener('blur', () => this.keys.clear());
   }
 
-  enter(x, z, yaw, pitch = -0.04) {
-    const p = walkable(x, z) ? { x, z } : clampToRoads(x, z);
+  /** upper：歩道橋や駅のテラスなど、上の階に立つときの足もとの高さ（お気に入りから戻るとき） */
+  enter(x, z, yaw, pitch = -0.04, upper = null) {
+    const up = upper == null ? null : upperAt(x, z, upper);
+    const onUpper = !!up && Math.abs(up.y - upper) < 0.6;
+    const p = onUpper || walkable(x, z) ? { x, z } : clampToRoads(x, z);
     this.x = p.x;
     this.z = p.z;
     this.vx = this.vz = 0;
     this.seat = null;
-    this.upper = null;
+    this.upper = onUpper ? up.y : null;
     this.crouching = false;
     this.enabled = true;
     this.controls.keyLook = false;

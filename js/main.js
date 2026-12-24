@@ -237,7 +237,7 @@ let lastPlace = '';
 function enterTown(place) {
   mode = 'walk';
   document.body.classList.add('walking');
-  walker.enter(place.x, place.z, place.yaw, place.pitch);
+  walker.enter(place.x, place.z, place.yaw, place.pitch, place.upper);
   controls.targetFov = 60;
   // 影の届く範囲：画質「高」（2048）は自分のまわり42m、「中」（1024）は30m（広げすぎると、影のふちが粗くなる）。遠くの家並みにも影が落ちて、町に奥行きが出る
   if (quality.s.shadowSize >= 2048) setShadowRange(42, 80); else setShadowRange(30, 60);
@@ -279,14 +279,14 @@ function travel(place) {
 }
 
 const koji = new Koji(KOJI.length);
-const mapView = new MapView({ canvas: $('map-canvas'), list: $('map-list'), onTravel: travel, cats: () => zukan.friends(), onVisitCat: (e) => visitCat(e), koji });
+const mapView = new MapView({ canvas: $('map-canvas'), list: $('map-list'), tabs: $('map-tabs'), pick: $('map-pick'), scroll: $('map-scroll'), zoomIn: $('map-in'), zoomOut: $('map-out'), here: $('map-here'),
+  onTravel: travel, cats: () => zukan.friends(), onVisitCat: (e) => visitCat(e), koji, lamps: () => town.lampPositions });
 function openMap() {
-  const pos = mode === 'walk' ? { x: walker.x, z: walker.z, yaw: controls.yaw } : { x: 0, z: 0.5, yaw: 0 };
-  const px = mapView.draw(pos);
+  const pos = mode === 'walk'
+    ? { x: walker.x, z: walker.z, yaw: controls.yaw, spot: { name: placeName(walker.x, walker.z), x: walker.x, z: walker.z, yaw: controls.yaw, pitch: Math.max(-0.6, Math.min(0.5, controls.pitch)), upper: walker.upper ?? undefined } }
+    : { x: 0, z: 0.5, yaw: 0, spot: null };
   $('map-view').classList.remove('hidden');
-  // 画面より地図が広いとき（スマホ）は、いまいる場所が真ん中に来るようにスクロール
-  const sc = $('map-scroll');
-  sc.scrollLeft = Math.max(0, px - sc.clientWidth / 2);
+  mapView.open(pos);
 }
 $('btn-map').addEventListener('click', openMap);
 $('map-close').addEventListener('click', () => $('map-view').classList.add('hidden'));
