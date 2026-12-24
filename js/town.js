@@ -192,6 +192,23 @@ function viewCap(x, z) {
   return 1.08 - 0.28 * dist - 0.4;
 }
 
+/**
+ * 坂に足す家の、高さの上限。窓（目の高さ 1.08m）から海の手前の岸を見下ろす線より下に、屋根をおさめる。
+ * 窓の下のほうに家並みが見え、海は隠れない。岸までの遠さは向きでちがうので、2度きざみで調べておく
+ */
+const SHORE_SLOPE = [];
+function seaCap(x, z) {
+  if (viewCap(x, z) === Infinity) return Infinity;
+  const i = Math.round(Math.atan2(x, -z) * 90 / Math.PI) + 60;
+  if (SHORE_SLOPE[i] === undefined) {
+    const a = (i - 60) * Math.PI / 90;
+    let shore = 700;
+    for (let d = 150; d < 700; d += 4) if (demAt(Math.sin(a) * d, -Math.cos(a) * d) < SEA_Y + 0.5) { shore = d; break; }
+    SHORE_SLOPE[i] = (1.08 - SEA_Y) / shore;
+  }
+  return 0.7 - (SHORE_SLOPE[i] + 0.006) * Math.hypot(x, z);
+}
+
 /** 多角形の面積（符号つき） */
 function signedArea(poly) {
   let a = 0;
@@ -1962,10 +1979,10 @@ export class Town {
     const r = seededRandom('more-houses'), list = [], bins = new Map(), CB = 16;
     const keepOut = [...PLACES.map((q) => ({ x: q.x, z: q.z, m: 9 })), ...BENCHES.map((q) => ({ x: q.x, z: q.z, m: 7 })), ...STREET_SHOPS.map((q) => ({ x: q.x, z: q.z, m: 7 })), ...KOJI.map((q) => ({ x: q.x, z: q.z, m: 24 })),
       ...POIS.map((q) => ({ x: q.x, z: q.z, m: /尾道城|美術館/.test(q.n || '') ? 34 : 12 })), { x: SUMMIT.deck.x, z: SUMMIT.deck.z, m: 60 }, { x: TAKEDA_PLAZA.x, z: TAKEDA_PLAZA.z, m: TAKEDA_PLAZA.r + 10 }, { x: ROPEWAY.base.x, z: ROPEWAY.base.z, m: 22 }, { x: ROPEWAY.top.x, z: ROPEWAY.top.z, m: 30 }, { x: 0, z: 0, m: 16 }];
-    const tryAt = (x, z, rot, w, d, gap = 0.9) => {
+    const tryAt = (x, z, rot, w, d, gap = 0.9, slope = false) => {
       if (x < BOUNDS.x0 + 12 || x > BOUNDS.x1 - 12 || z < BOUNDS.z0 + 12 || z > BOUNDS.z1 - 12) return false;
       const ground = terrainY(x, z), above = ground - SEA_Y, home = onOnomichiSide(x, z);
-      if (above < 1.5 || above > (home ? 62 : 16) || distToCoast(x, z) < (home ? 17 : 9)) return false;
+      if (above < 1.5 || above > (home ? (slope ? 72 : 62) : 16) || distToCoast(x, z) < (home ? 17 : 9)) return false;
       if (inPrecinct(x, z, 6) || inStationFront(x, z) || inSchoolYard(x, z, 5) || nearRail(x, z, Math.max(w, d) / 2 + 4)) return false;
       if (keepOut.some((k) => Math.hypot(k.x - x, k.z - z) < k.m)) return false;
       const c = Math.cos(rot), sn = Math.sin(rot);
@@ -1988,9 +2005,9 @@ export class Town {
         lo = Math.min(lo, y); hi = Math.max(hi, y);
         if (roadNear(px, pz, 0.5) || roadNear(px, pz, 0.6, true) || inBuilding(px, pz) || inSolid(px, pz) || demAt(px, pz) < SEA_Y + 0.8) return false;
       }
-      if (hi - lo > 4.2) return false;   // 急すぎる斜面
+      if (hi - lo > (slope ? 5.2 : 4.2)) return false;   // 急すぎる斜面
       let h = above < 12 ? 5.4 + r() * 3.4 : 3.2 + r() * 2.8;
-      const cap = viewCap(x, z) - ground - 2.4;   // 家の窓からの眺めをふさがない
+      const cap = (slope ? seaCap(x, z) : viewCap(x, z)) - ground - 2.4;   // 家の窓からの眺めをふさがない
       if (cap < 3) return false;
       h = Math.min(h, cap);
       const house = { x, z, y: ground - 3, w, h: h + 3, d, rot, roofH: 1.3 + r() * 0.8, wall: walls[Math.floor(r() * walls.length)], roof: roofs[Math.floor(r() * roofs.length)] };
@@ -2023,7 +2040,39 @@ export class Town {
       if (!n || n.inside > (above < 12 ? 75 : 26) || k > (above < 12 ? 0.8 : 0.5 - above / 150)) continue;
       tryAt(hx, hz, Math.atan2(n.px - hx, n.pz - hz) + (r() - 0.5) * 0.12, 5.2 + r() * 3.4, 5 + r() * 2.8, 1.1);
     }
+    // 坂の空き地：石段や小道にそってもう一度つめて並べ、残りは段々に、道か海のほうを向けて建てる。
+    // 坂の下は家がひしめき、上へ行くほど減って、千光寺山の森へ変わる（公園の芝生と森はそのまま）
+    const q = seededRandom('slope-houses'), fall = (above) => above < 40 ? 0.94 : Math.max(0, 0.94 - (above - 40) / 38);
+    const hillside = (x, z) => { const a = terrainY(x, z) - SEA_Y; return a > 7 && a < 72 && onOnomichiSide(x, z) ? a : 0; };
+    for (const road of [...ROADS, ...OTHER_ROADS]) {
+      if (road.covered || road.width > 11) continue;
+      for (const sd of [-1, 1]) {
+        let wait = 0;
+        for (const p of samplePath(road.pts, 1.2)) {
+          if ((wait -= 1.2) > 0) continue;
+          const above = hillside(p.x, p.z);
+          if (!above) continue;
+          const w = 4.6 + q() * 2.6, d = 4.4 + q() * 2, o = road.width / 2 + 1.5 + q() * 0.8 + d / 2, nx = -Math.sin(p.angle) * sd, nz = Math.cos(p.angle) * sd;
+          if (q() > fall(above)) { wait = 4 + q() * 5; continue; }
+          if (tryAt(p.x + nx * o, p.z + nz * o, Math.atan2(-nx, -nz) + (q() - 0.5) * 0.08, w, d, 0.55, true)) wait = w + 0.7 + q();
+        }
+      }
+    }
+    for (let z = BOUNDS.z0 + 12; z < BOUNDS.z1 - 12; z += 4.2) for (let x = BOUNDS.x0 + 12; x < BOUNDS.x1 - 12; x += 4.2) {
+      const hx = x + (q() - 0.5) * 2, hz = z + (q() - 0.5) * 2, a = q(), b = q(), e = q(), above = hillside(hx, hz);
+      if (!above || a > fall(above) * 0.6) continue;
+      const n = nearestRoad(hx, hz);
+      if (!n || n.inside > (above < 58 ? 60 : 16)) continue;
+      const yaw = (n.inside < 13 ? Math.atan2(n.px - hx, n.pz - hz) : downhillYaw(hx, hz, 8)) + (e - 0.5) * 0.14;
+      // 入らなければ、少し小さい家で、向きを90°変えてもう一度
+      if (!tryAt(hx, hz, yaw, 4.6 + a * 3.6, 4.4 + b * 2, 0.75, true)) tryAt(hx, hz, downhillYaw(hx, hz, 8) + (b < 0.5 ? 0 : Math.PI / 2), 4.4 + e, 4.2 + b * 0.8, 0.5, true);
+    }
     return list;
+  }
+
+  /** 段々畑の上（まわり m まで）かどうか。畑には当たり判定がないので、家や庭の物を重ねないために調べる */
+  _onGarden(x, z, m = 0) {
+    return (this.gardenRects || []).some((g) => { const dx = x - g.x, dz = z - g.z; return Math.abs(dx) < 9 && Math.abs(dz) < 9 && Math.abs(dx * g.ax + dz * g.az) < g.L / 2 + m && Math.abs(-dx * g.az + dz * g.ax) < g.D / 2 + m; });
   }
 
   /** 足す家（_planHouses）を建てる。ほかの物がすべて置かれたあとで、ぶつかるものはやめる */
@@ -2033,7 +2082,7 @@ export class Town {
       const c = Math.cos(h.rot), s2 = Math.sin(h.rot);
       for (let u = -1; u <= 1; u += 0.5) for (let v = -1; v <= 1; v += 0.5) {
         const lx = u * (h.w / 2 + 0.6), lz = v * (h.d / 2 + 0.6), x = h.x + lx * c + lz * s2, z = h.z - lx * s2 + lz * c;
-        if (inSolid(x, z) || this.inStationArea?.(x, z)) return false;
+        if (inSolid(x, z) || this.inStationArea?.(x, z) || this._onGarden(x, z, 0.5)) return false;
         if (Math.abs(u) < 0.9 && Math.abs(v) < 0.9 && lamps.has(Math.floor(x / 3) * 100003 + Math.floor(z / 3))) return false;
       }
       return !this.interactables.some((q) => Math.hypot(q.x - h.x, q.z - h.z) < 6);
@@ -2055,29 +2104,42 @@ export class Town {
     for (const h of list) {
       r = seededRandom(`yard${Math.round(h.x * 10)},${Math.round(h.z * 10)}`);   // 家ごとに決める（画質や、まわりの家の数で変わらないように）
       const c = Math.cos(h.rot), sn = Math.sin(h.rot), at = (lx, lz) => [h.x + lx * c + lz * sn, h.z - lx * sn + lz * c];
-      const ok = (x, z, m) => !roadNear(x, z, m) && !inSolid(x, z) && !inBuilding(x, z);
+      const ok = (x, z, m) => !roadNear(x, z, m) && !inSolid(x, z) && !inBuilding(x, z) && !this._onGarden(x, z, 0.3);
       let gap = (r() - 0.5) * (h.w - 3);
       const kind = r(), front = h.d / 2 + 1.05, tone = BLOCK[Math.floor(r() * 4)], leafy = kind < 0.32, wall = kind >= 0.32 && kind < 0.62;
       const hash = (k) => { const t = Math.sin(h.x * 12.99 + h.z * 78.23 + k * 37.7) * 43758.5; return t - Math.floor(t); };
       const g0 = h.y + 3, put = (lx, y, lz, sx, sy, sz, color) => { const [x, z] = at(lx, lz); fronts.push({ x, y, z, sx, sy, sz, ry: h.rot, color }); };
       const level = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 1.3]].map(([a, b]) => groundY(...at(a * h.w / 2, b * h.d / 2))), flat = Math.max(...level) - Math.min(...level) < 0.45 && Math.abs(level[4] - g0) < 0.3;
-      if (flat) {
+      const foot = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => terrainY(...at(a * (h.w / 2 + 0.35), b * (h.d / 2 + 0.35)))), fHi = Math.max(...foot), based = fHi - Math.min(...foot) >= 0.5;
+      const sill = flat ? level[4] : Math.max(based ? Math.min(fHi + 0.25, g0 + 0.9) : g0, level[4]), doorH = Math.min(2.16, g0 + (h.h - 3 > 5 ? 2.66 : Math.min(3.0, h.h - 3.1)) - sill), climb = sill - level[4];
+      if (flat || (doorH > 1.7 && climb < 3.2)) {
         // 表の玄関：1階の窓の1つのところに（窓は扉のうしろに隠れる）。引き違いの格子戸か、片開きの扉。上に小庇、横に表札・ポスト・灯り
-        const n = Math.max(1, Math.min(3, Math.floor(h.w / 2.6))), slot = Math.min(n - 1, Math.floor(hash(21) * n)), f = h.d / 2, y = level[4], dc = DOOR[Math.floor(hash(22) * 5)];
+        const n = Math.max(1, Math.min(3, Math.floor(h.w / 2.6))), slot = Math.min(n - 1, Math.floor(hash(21) * n)), f = h.d / 2, y = sill, K = doorH / 2.16, dc = DOOR[Math.floor(hash(22) * 5)];
         gap = ((slot + 0.5) / n - 0.5) * h.w * 0.8;
         const old = /^#(6b5543|5a4a3c|8a6a4e)$/.test(h.wall) || hash(23) < 0.35, W = 1.66;
-        put(gap, y + 1.06, f + 0.05, W, 2.16, 0.1, old ? '#4a3a2c' : '#c9c6be');
+        put(gap, y + 1.06 * K, f + 0.05, W, doorH, 0.1, old ? '#4a3a2c' : '#c9c6be');
         if (old) {
-          put(gap, y + 1.04, f + 0.105, W - 0.16, 1.96, 0.03, '#b9c2bd');
-          for (let k = -4; k <= 4; k++) put(gap + k * (W - 0.2) / 8, y + 1.04, f + 0.13, k === 0 ? 0.09 : 0.035, 1.96, 0.03, dc);
+          put(gap, y + 1.04 * K, f + 0.105, W - 0.16, 1.96 * K, 0.03, '#b9c2bd');
+          for (let k = -4; k <= 4; k++) put(gap + k * (W - 0.2) / 8, y + 1.04 * K, f + 0.13, k === 0 ? 0.09 : 0.035, 1.96 * K, 0.03, dc);
           put(gap, y + 0.4, f + 0.13, W - 0.16, 0.5, 0.035, dc);
         } else {
-          put(gap - 0.24, y + 1.04, f + 0.11, 1.0, 1.98, 0.04, dc);
-          put(gap + 0.5, y + 1.04, f + 0.11, 0.36, 1.98, 0.03, '#9fb0b6');
+          put(gap - 0.24, y + 1.04 * K, f + 0.11, 1.0, 1.98 * K, 0.04, dc);
+          put(gap + 0.5, y + 1.04 * K, f + 0.11, 0.36, 1.98 * K, 0.03, '#9fb0b6');
           put(gap + 0.16, y + 1.0, f + 0.15, 0.04, 0.34, 0.05, '#d8d8d4');
         }
-        put(gap, y + 0.05, f + 0.42, W + 0.3, 0.12, 0.7, '#a8a39a');
-        if (h.h - 3 <= 5) { put(gap, y + 2.36, f + 0.42, W + 0.5, 0.08, 0.86, h.roof); }
+        if (climb < 0.35) put(gap, y + 0.05, f + 0.42, W + 0.3, 0.12, 0.7, '#a8a39a');
+        else {
+          // 石垣にそって、横から上がる石段
+          const dir = gap > 0 ? -1 : 1, steps = Math.ceil(climb / 0.2), run = 0.27, zc = f + 0.35 + 0.45, lo = level[4] - 0.5, tone2 = ['#9a948a', '#a39c90', '#8f8a80'];
+          const free = (lx) => { const [x, z] = at(lx, zc + 0.45); return !roadNear(x, z, 0.05) && !inSolid(x, z) && !inBuilding(x, z) && !this._onGarden(x, z, 0.2); };
+          if (free(gap) && free(gap + dir * (W / 2 + steps * run))) {
+            put(gap, (y + lo) / 2, zc, W, y - lo, 0.95, tone2[0]);
+            for (let k = 1; k < steps; k++) { const top = y - k * climb / steps; put(gap + dir * (W / 2 + (k - 0.5) * run), (top + lo) / 2, zc, run + 0.01, top - lo, 0.95, tone2[k % 3]); }
+            put(gap, y + 0.86, zc + 0.44, W, 0.05, 0.05, '#7d8488'); for (const e of [-1, 0, 1]) put(gap + e * (W / 2 - 0.04), y + 0.43, zc + 0.44, 0.045, 0.86, 0.045, '#7d8488');   // 手すり
+            solid.push([...at(gap + dir * steps * run / 2, zc), W + steps * run, 0.95, h.rot]);
+          }
+        }
+        if (h.h - 3 <= 5) { put(gap, y + doorH + 0.12, f + 0.42, W + 0.5, 0.08, 0.86, h.roof); }
         const sd = gap > 0 ? -1 : 1;
         put(gap + sd * 1.0, y + 1.55, f + 0.03, 0.14, 0.3, 0.04, '#efe8d8');
         put(gap + sd * 1.05, y + 1.12, f + 0.1, 0.34, 0.26, 0.16, ['#8a2f28', '#3c4a44', '#c8c8c4'][Math.floor(hash(24) * 3)]);
@@ -2096,13 +2158,28 @@ export class Town {
           }
         }
       }
+      // 横と裏の壁：雨どい、給湯器と配管、換気扇のフード、電気のメーター。屋根にテレビのアンテナ
+      {
+        const W2 = h.w / 2, D2 = h.d / 2, top = g0 + h.h - 3, sd = hash(1) < 0.5 ? -1 : 1, y0 = g0 + 0.1;   // sd：勝手口と反対の壁
+        for (const e of [-1, 1]) if (hash(100 + e) < 0.7) put(e * (W2 - 0.12), (y0 + top) / 2, -D2 - 0.05, 0.08, top - y0, 0.08, '#8d9298');
+        if (hash(103) < 0.6) { const lx = (hash(104) - 0.5) * h.w * 0.5; put(lx, g0 + 1.45, -D2 - 0.13, 0.46, 0.66, 0.24, '#d6d6d0'); put(lx - 0.1, g0 + 0.62, -D2 - 0.06, 0.05, 1.0, 0.05, '#b7b2a6'); put(lx + 0.1, g0 + 0.62, -D2 - 0.06, 0.05, 1.0, 0.05, '#b7b2a6'); }
+        if (hash(105) < 0.65 && top - g0 > 2.8) put(sd * (W2 + 0.12), g0 + 2.35, D2 * 0.05, 0.24, 0.3, 0.32, '#c9cbc8');
+        if (hash(106) < 0.5) { put(sd * (W2 + 0.08), g0 + 1.75, D2 * 0.88, 0.14, 0.34, 0.24, '#a9adab'); put(sd * (W2 + 0.03), (g0 + 1.9 + top) / 2, D2 * 0.88, 0.04, top - g0 - 1.9, 0.04, '#6f7476'); }
+        if (hash(107) < 0.4) {
+          const ay = top + h.roofH * 1.05, ax = (hash(108) - 0.5) * h.w * 0.3, tall = 1.5;
+          if (ay + tall < (viewCap(h.x, h.z) === Infinity ? Infinity : seaCap(h.x, h.z))) {
+            put(ax, ay + tall / 2 - 0.2, 0, 0.045, tall + 0.4, 0.045, '#8a8f92'); put(ax, ay + tall, 0, 0.03, 0.03, 1.1, '#9aa0a3');
+            for (let k = -3; k <= 3; k++) put(ax, ay + tall, k * 0.16, 0.62 - Math.abs(k) * 0.05, 0.02, 0.02, '#9aa0a3');
+          }
+        }
+      }
       // 壁ぎわの草（ところどころ）
       for (let k = 0; k < 5; k++) {
         if (hash(70 + k) < 0.45) continue;
         const e = Math.floor(hash(75 + k) * 3), t = hash(80 + k) * 2 - 1, [lx, lz] = e === 0 ? [t * h.w / 2, -h.d / 2 - 0.16] : [(e === 1 ? 1 : -1) * (h.w / 2 + 0.16), t * h.d / 2], [x, z] = at(lx, lz), s2 = 0.2 + hash(85 + k) * 0.2;
         if (Math.abs(groundY(x, z) - g0) < 0.25 && !roadNear(x, z, 0.1)) tufts.push({ x, y: groundY(x, z) - 0.02, z, sx: s2, sy: s2, sz: s2, ry: k, color: new THREE.Color().setHSL(0.22 + hash(90 + k) * 0.06, 0.32, 0.32) });
       }
-      if (leafy || wall) for (let u = -h.w / 2 + 0.45; u < h.w / 2; u += 0.9) {
+      if ((leafy || wall) && climb < 0.35) for (let u = -h.w / 2 + 0.45; u < h.w / 2; u += 0.9) {
         if (Math.abs(u - gap) < 1.0) continue;
         const [x, z] = at(u, front);
         if (!ok(x, z, 0.15)) continue;
@@ -2112,7 +2189,7 @@ export class Town {
         if (leafy) hedge.push({ x, y: y + 0.45, z, sx: 1.05, sy: 0.95, sz: 0.62, ry: h.rot, color: new THREE.Color().setHSL(0.27 + r() * 0.04, 0.38, 0.2 + r() * 0.05) });
         else boxes.push({ x, y: y + 0.4, z, sx: 0.91, sy: 1.1, sz: 0.13, ry: h.rot, color: tone }, { x, y: y + 0.98, z, sx: 0.91, sy: 0.07, sz: 0.2, ry: h.rot, color: '#9a958a' });
       }
-      if (wall) for (const e of [-0.95, 0.95]) { const [x, z] = at(gap + e, front); if (ok(x, z, 0.15)) boxes.push({ x, y: groundY(x, z) + 0.5, z, sx: 0.24, sy: 1.5, sz: 0.24, ry: h.rot, color: tone }); }
+      if (wall && climb < 0.35) for (const e of [-0.95, 0.95]) { const [x, z] = at(gap + e, front); if (ok(x, z, 0.15)) boxes.push({ x, y: groundY(x, z) + 0.5, z, sx: 0.24, sy: 1.5, sz: 0.24, ry: h.rot, color: tone }); }
       // 鉢植え（表の壁ぎわ）
       if (r() < 0.5) for (let k = 0; k < 2 + Math.floor(r() * 2); k++) {
         const [x, z] = at((r() - 0.5) * h.w * 0.8, h.d / 2 + 0.42), y = groundY(x, z), s2 = 0.24 + r() * 0.14;
@@ -2122,7 +2199,7 @@ export class Town {
         hedge.push({ x, y: y + s2 + 0.16, z, sx: s2 * 1.5, sy: 0.4, sz: s2 * 1.5, ry: r() * 6, color: r() < 0.3 ? ['#d84a6a', '#f0c030', '#e8e4f0'][Math.floor(r() * 3)] : '#4f7c3e' });
       }
       // 室外機（横の壁ぎわ）
-      if (r() < 0.45) { r(); const sd = hash(1) < 0.5 ? -1 : 1, [x, z] = at(sd * (h.w / 2 + 0.3), -h.d * 0.25), y = groundY(x, z); if (!roadNear(x, z, 0.1)) boxes.push({ x, y: y + 0.36, z, sx: 0.3, sy: 0.6, sz: 0.8, ry: h.rot, color: '#dcdcd6' }, { x: x + sd * 0.152 * c, y: y + 0.36, z: z - sd * 0.152 * sn, sx: 0.02, sy: 0.44, sz: 0.44, ry: h.rot, color: '#8d9298' }); }
+      if (r() < 0.45) { r(); const sd = hash(1) < 0.5 ? -1 : 1, [x, z] = at(sd * (h.w / 2 + 0.3), -h.d * 0.25), y = groundY(x, z); if (!roadNear(x, z, 0.1) && !based) boxes.push({ x, y: y + 0.36, z, sx: 0.3, sy: 0.6, sz: 0.8, ry: h.rot, color: '#dcdcd6' }, { x: x + sd * 0.152 * c, y: y + 0.36, z: z - sd * 0.152 * sn, sx: 0.02, sy: 0.44, sz: 0.44, ry: h.rot, color: '#8d9298' }); }
       // 庭木（家のかどの外。道・となりの家にかからないところだけ）
       if (r() < 0.3) {
         const s2 = 0.9 + r() * 0.6, [x, z] = at((r() < 0.5 ? 1 : -1) * (h.w / 2 + 0.9), (r() < 0.6 ? 1 : -1) * (h.d / 2 + 0.5)), y = groundY(x, z), H = 1.5 + r() * 0.9;
@@ -2708,6 +2785,7 @@ export class Town {
         count++;
         const top = hi + 0.12;
         gardenSpots.push({ x: cx, z: cz, y: top, down });
+        (this.gardenRects ||= []).push({ x: cx, z: cz, ax, az, L, D });
         // 土の面（平らに）と、まわり4辺の石垣（地面から土の高さまで。上り側はほとんど埋まる）
         soil.quad([corners[0][0], top, corners[0][1]], [corners[1][0], top, corners[1][1]], [corners[2][0], top, corners[2][1]], [corners[3][0], top, corners[3][1]], soilC);
         let wu = 0;
