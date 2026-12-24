@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { ROADS, BENCHES, PLACES, POIS, surfaceY, terrainY, groundY, pointAlong, roadLength, distToCoast, walkable, SEA_Y } from './townMap.js';
 import { lam } from './townKit.js';
 import { seededRandom, damp } from './util.js';
+import { KNEE, SHIN, clothMat, faceMat, geos, reach, shoeMat, stride } from './personModel.js';
 
 // ---------- 会話（地元の人は尾道弁、旅の人は標準語） ----------
 const TALK = {
@@ -64,157 +65,154 @@ const PAL = {
   bottom: ['#3a3f4a', '#5a4a3a', '#2a2e36', '#7a7064', '#4a5a6a'],
 };
 
-// ---------- かたち（共有のジオメトリ） ----------
-let G = null;
-export function geos() {
-  if (G) return G;
-  // 脚：もも（太い）から足首へ細くなる。上は腰の中まで入れて、胴とのすき間をなくす
-  const lathe = (pts, seg = 10) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
-  const leg = lathe([[0, 0.1], [0.06, 0.09], [0.088, 0.02], [0.08, -0.25], [0.062, -0.42], [0.058, -0.5], [0.048, -0.74], [0.042, -0.8], [0, -0.81]]);
-  const arm = lathe([[0, 0.05], [0.05, 0.04], [0.056, -0.02], [0.048, -0.24], [0.04, -0.3], [0.036, -0.48], [0, -0.5]], 8);
-  // 胴：肩はばがあって、腰で少しくびれ、下は腰まわり。首へ向かってすぼまる
-  const torso = lathe([[0, -0.37], [0.13, -0.36], [0.155, -0.3], [0.148, -0.12], [0.16, 0.05], [0.18, 0.2], [0.17, 0.27], [0.11, 0.32], [0.05, 0.34], [0, 0.345]], 14);
-  torso.scale(1.08, 1, 0.66);
-  const hair = new THREE.SphereGeometry(0.125, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
-  const hat = new THREE.CylinderGeometry(0.2, 0.2, 0.02, 14); hat.translate(0, 0.07, 0);
-  const crown = new THREE.CylinderGeometry(0.11, 0.12, 0.1, 12); crown.translate(0, 0.12, 0);
-  const pack = new THREE.BoxGeometry(0.3, 0.38, 0.16);
-  const wheel = new THREE.TorusGeometry(0.33, 0.022, 6, 20); wheel.rotateY(Math.PI / 2);
-  const bar = new THREE.CylinderGeometry(0.018, 0.018, 1, 6);
-  const neck = new THREE.CylinderGeometry(0.045, 0.05, 0.12, 8);
-  const skirt = lathe([[0.15, 0], [0.17, -0.1], [0.23, -0.42], [0, -0.42]], 14); skirt.scale(1.05, 1, 0.8);
-  const longHair = new THREE.SphereGeometry(0.13, 10, 8, Math.PI * 0.15, Math.PI * 0.7, 0, Math.PI * 0.75); longHair.rotateY(Math.PI); longHair.scale(1, 1.6, 0.9);
-  const bun = new THREE.SphereGeometry(0.055, 8, 6);
-  const nose = new THREE.SphereGeometry(0.018, 6, 4);
-  const brow = new THREE.BoxGeometry(0.04, 0.008, 0.01);
-  const collar = new THREE.TorusGeometry(0.07, 0.018, 4, 12); collar.rotateX(Math.PI / 2);
-  G = { leg, arm, torso, hair, hat, crown, pack, wheel, bar, neck, skirt, longHair, bun, nose, brow, collar,
-    head: new THREE.SphereGeometry(0.118, 14, 10), eye: new THREE.SphereGeometry(0.014, 6, 4), shoe: new THREE.BoxGeometry(0.11, 0.07, 0.22),
-    rod: new THREE.CylinderGeometry(0.008, 0.014, 3.2, 5), item: new THREE.BoxGeometry(0.08, 0.06, 0.12) };
-  return G;
-}
 const MATS = new Map();
 export const mat = (c) => { if (!MATS.has(c)) MATS.set(c, lam(c, { plain: true })); return MATS.get(c); };
 
+/**
+ * 体つきと服の色を決める。r は「どこに立つか」にも続けて使われるので、引く順番と数を変えないこと
+ * （変えると、町の人も祭りの人も、立つ場所がみんなずれる）。あとから足した見た目は、別の乱数 own から
+ */
+function draw(kind, r) {
+  const pick = (a) => a[Math.floor(r() * a.length)], bike = KINDS[kind].bike, d = {};
+  d.h = 0.92 + r() * 0.14;
+  d.skin = pick(PAL.skin);
+  d.elder = kind === 'stroller' && r() < 0.6;
+  d.top = pick(PAL.top); d.bottom = pick(PAL.bottom);
+  if (kind === 'student') { d.top = r() < 0.5 ? '#f4f2ec' : '#2a3048'; d.bottom = '#262a36'; }
+  if (kind === 'roadbike') { d.top = pick(['#d83a2a', '#2a7ad8', '#f0c020']); d.bottom = '#1a1a1e'; }
+  d.shoe = pick(['#2e2824', '#4a3a30', '#f0eee8', '#6a4a32', '#3a4a6a']);
+  d.woman = r() < 0.5;
+  d.skirt = d.woman && kind !== 'student' && !bike && kind !== 'fisher' && r() < 0.45;
+  d.hair = d.elder ? pick(['#8a8580', '#d8d4cc']) : pick(PAL.hair.slice(0, 3));
+  d.long = d.woman && r() < 0.6;
+  d.white = r() < 0.4;                    // えりもと（中のシャツ）が白い
+  if (kind === 'traveler') { d.pack = pick(['#4a6a8a', '#8a5a3a', '#3a5a3a', '#b89a62']); d.hat = r() < 0.6; }
+  if (d.elder) d.hat = r() < 0.6;
+  if (kind === 'snacker') d.item = pick(['#d8a050', '#b87840', '#f0e4cc']);
+  if (bike) d.frame = kind === 'student' ? pick(['#a8acb0', '#3a5a8a', '#8a2a2a']) : pick(['#1a1a1e', '#e8e8e8', '#2a6ad8']);
+  if (d.elder) r();
+  d.own = seededRandom('look' + d.h.toFixed(7));
+  return d;
+}
+
 /** 人をひとり組み立てる。正面は +Z。足もとが原点 */
-export function buildPerson(kind, r) {
-  const g = geos();
+export function buildPerson(kind, rng) {
+  const g = geos(), D = draw(kind, rng), r = D.own;
   const pick = (a) => a[Math.floor(r() * a.length)];
   const root = new THREE.Group();
   const body = new THREE.Group();          // 自転車に乗るときは上に持ちあげる
   root.add(body);
-  const h = 0.92 + r() * 0.14;
+  const h = D.h;
   body.scale.setScalar(h);
-  const skin = mat(pick(PAL.skin));
-  const elder = kind === 'stroller' && r() < 0.6;
-  let top = pick(PAL.top), bottom = pick(PAL.bottom);
-  if (kind === 'student') { top = r() < 0.5 ? '#f4f2ec' : '#2a3048'; bottom = '#262a36'; }
-  if (kind === 'roadbike') { top = pick(['#d83a2a', '#2a7ad8', '#f0c020']); bottom = '#1a1a1e'; }
-  const parts = {};
-  const shoeC = pick(['#2a2622', '#2a2622', '#f0eee8', '#6a4a32', '#3a4a6a']);
-  const woman = r() < 0.5;
-  const skirtOn = woman && kind !== 'student' && !KINDS[kind].bike && kind !== 'fisher' && r() < 0.45;
+  const add = (geo, m, parent, x = 0, y = 0, z = 0, cast = true) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = cast; o.receiveShadow = true; parent.add(o); return o; };
+  const skinC = D.skin, skin = mat(skinC), bike = KINDS[kind].bike;
+  const { elder, woman, top, bottom, skirt: skirtOn } = D;
+  let cloth = pick(woman ? ['plain', 'stripe', 'jacket', 'shirt'] : ['shirt', 'jacket', 'zip', 'plain', 'stripe']);
+  if (kind === 'student') cloth = top === '#f4f2ec' ? 'shirt' : 'jacket';
+  if (kind === 'roadbike' || kind === 'fisher') cloth = 'zip';
+  const inner = D.white ? '#f2f0ea' : pick(['#f2f0ea', '#d8dde2', '#3a4250', '#e8d8b8']);
+  const shoeC = D.shoe, shoeM = shoeMat(shoeC, shoeC === '#4a3a30' || shoeC === '#2e2824' ? '#1c1816' : '#f4f2ea');
+  const parts = {}, topM = mat(top), legM = mat(skirtOn ? pick(['#3a3436', '#4a4046', '#2a2c34']) : bottom);
+  // recolor：祭りの衣装などで、服と髪の色を差しかえる
+  const tops = [], bottoms = [], hairs = [];
   for (const side of [-1, 1]) {
-    const L = new THREE.Group();
-    L.position.set(side * 0.085, 0.86, 0);
-    const leg = new THREE.Mesh(g.leg, mat(bottom));
-    leg.castShadow = true;
-    const shoe = new THREE.Mesh(g.shoe, mat(shoeC));
-    shoe.position.set(0, -0.82, 0.04);
-    L.add(leg, shoe);
+    const L = new THREE.Group(), knee = new THREE.Group(), foot = new THREE.Group();
+    L.position.set(side * 0.082, 0.86, 0);
+    knee.position.y = -KNEE; foot.position.y = -SHIN + 0.04;
+    bottoms.push(add(g.thigh, legM, L), add(g.shin, legM, knee));
+    add(g.shoe, shoeM, foot);
+    foot.rotation.y = side * 0.1;
+    knee.add(foot); L.add(knee);
+    L.userData = { knee, foot };
     body.add(L);
     parts[side < 0 ? 'legL' : 'legR'] = L;
     const A = new THREE.Group();
-    A.position.set(side * 0.2, 1.41, 0);
-    A.rotation.z = side * 0.07;
-    const armM = new THREE.Mesh(g.arm, mat(top));
-    armM.castShadow = true;
-    A.add(armM);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), skin);
-    hand.position.y = -0.52;
-    A.add(hand);
+    A.position.set(side * (woman ? 0.16 : 0.178), 1.395, 0);
+    A.rotation.z = side * 0.09;
+    tops.push(add(g.arm, topM, A));
+    const hand = add(g.hand, skin, A, 0, -0.455, 0.036, false);
+    hand.rotation.x = -0.12;
     body.add(A);
     parts[side < 0 ? 'armL' : 'armR'] = A;
   }
-  const torso = new THREE.Mesh(g.torso, mat(top));
-  torso.position.y = 1.18;
-  torso.castShadow = true;
+  const torso = add(woman ? g.torsoW : g.torso, clothMat(cloth, top, cloth === 'stripe' ? (top === '#e8e2d4' ? '#3e4a5e' : '#f2efe6') : inner), body, 0, 1.18, 0);
+  tops.push(torso);
+  // 頭：髪型は、頭の形と顔の絵の両方に入っている
   const head = new THREE.Group();
-  head.position.y = 1.56;
-  const headM = new THREE.Mesh(g.head, skin);
-  headM.scale.set(0.95, 1.05, 1);
-  head.add(headM);
-  const hairC = mat(elder ? pick(['#8a8580', '#d8d4cc']) : pick(PAL.hair.slice(0, 3)));
-  const hairM = new THREE.Mesh(g.hair, hairC);
-  hairM.position.set(0, 0.015, -0.018);
-  hairM.rotation.x = -0.55;   // 前髪は額の上まで。顔は見えるように
-  hairM.userData.hair = true;
-  head.add(hairM);
-  // 髪型：長い髪（肩まで）、おだんご、短いまま
-  if (woman && !elder && r() < 0.6) { const lh = new THREE.Mesh(g.longHair, hairC); lh.position.set(0, -0.05, -0.02); lh.userData.hair = true; head.add(lh); }
-  else if (woman && elder && r() < 0.6) { const bn = new THREE.Mesh(g.bun, hairC); bn.position.set(0, 0.06, -0.11); bn.userData.hair = true; head.add(bn); }
-  // 顔：目、まゆ、鼻
-  for (const sx of [-1, 1]) {
-    const eye = new THREE.Mesh(g.eye, mat('#1e1a18')); eye.position.set(sx * 0.038, -0.005, 0.106); head.add(eye);
-    const br = new THREE.Mesh(g.brow, hairC); br.position.set(sx * 0.04, 0.034, 0.106); br.rotation.z = sx * 0.04; br.userData.hair = true; head.add(br);
-  }
-  const nose = new THREE.Mesh(g.nose, skin); nose.position.set(0, -0.03, 0.115); nose.scale.set(0.8, 1.1, 0.9); head.add(nose);
-  const neck = new THREE.Mesh(g.neck, skin); neck.position.y = -0.12; head.add(neck);
-  // えり（白いシャツのえりか、服と同じ色）
-  const collar = new THREE.Mesh(g.collar, mat(r() < 0.4 ? '#f2f0ea' : top)); collar.position.y = 1.505; collar.scale.z = 0.8;
-  body.add(torso, head, collar);
-  if (skirtOn) { const sk = new THREE.Mesh(g.skirt, mat(bottom)); sk.position.y = 0.86; sk.userData.bottom = true; sk.castShadow = true; body.add(sk); }
+  head.position.y = 1.645;
+  head.scale.setScalar(1.18);
+  const hairC = D.hair;
+  const style = elder ? (woman ? (D.long ? 'bun' : 'bob') : pick(['thin', 'man'])) : woman ? (D.long ? pick(['long', 'tail']) : 'bob') : pick(['man', 'part']);
+  const eyes = r() < (elder ? 0.6 : 0.15) ? 'smile' : 'round';
+  const face = add(g.head(style), faceMat(skinC, hairC, style, eyes, woman), head);
+  if (style === 'long') hairs.push(add(g.longHair, mat(hairC), head, 0, -0.06, -0.082));
+  if (style === 'tail') hairs.push(add(g.tailHair, mat(hairC), head, 0, 0.03, -0.128));
+  if (style === 'bun') hairs.push(add(g.bun, mat(hairC), head, 0, 0.05, -0.128));
+  const neck = add(g.neck, skin, body, 0, 1.5, -0.006, false);
+  const collar = add(g.collar, mat(cloth === 'jacket' || cloth === 'shirt' ? (cloth === 'shirt' ? top : inner) : top), body, 0, 1.472, -0.006, false);
+  collar.scale.z = 0.92;
+  tops.push(collar);
+  body.add(head);
+  if (skirtOn) bottoms.push(add(g.skirt, mat(bottom), body, 0, 0.88, 0));
   parts.head = head;
   parts.torso = torso;
-  // 持ち物・帽子
+  const recolor = (t, b, hc) => {
+    for (const m of tops) m.material = mat(t);
+    for (const m of bottoms) m.material = mat(b);
+    if (hc) { for (const m of hairs) m.material = mat(hc); face.material = faceMat(skinC, hc, style, eyes, woman); }
+  };
+  // 持ち物・帽子（帽子はグループにまとめる）
+  const hat = (...list) => { const H = new THREE.Group(); for (const [geo, c] of list) add(geo, mat(c), H); H.position.y = -0.012; head.add(H); };
   if (kind === 'traveler') {
-    const pack = new THREE.Mesh(g.pack, mat(pick(['#4a6a8a', '#8a5a3a', '#3a5a3a', '#c8b48a'])));
-    pack.position.set(0, 1.22, -0.22);
-    body.add(pack);
-    if (r() < 0.6) { const hat = new THREE.Group(); hat.add(new THREE.Mesh(g.hat, mat('#d8c8a0')), new THREE.Mesh(g.crown, mat('#d8c8a0'))); head.add(hat); }
+    add(g.pack, mat(D.pack), body, 0, 1.2, woman ? -0.178 : -0.186);
+    if (D.hat) { if (r() < 0.5) hat([g.sunhat, '#d8c090'], [g.ribbon, pick(['#3a3a4a', '#a8402e', '#f2efe6'])]); else hat([g.cap, pick(['#3a4a6a', '#c8b48a', '#7a3a32'])]); }
   }
-  if (elder && r() < 0.6) { const hat = new THREE.Group(); hat.add(new THREE.Mesh(g.hat, mat('#e8e2d4')), new THREE.Mesh(g.crown, mat('#e8e2d4'))); head.add(hat); }
-  if (kind === 'roadbike') { const helm = new THREE.Mesh(g.hair, mat('#f4f2ec')); helm.scale.setScalar(1.15); helm.position.y = 0.03; head.add(helm); }
-  if (kind === 'snacker') { const item = new THREE.Mesh(g.item, mat(pick(['#e8b860', '#c88a4a', '#f4e8d0']))); item.position.set(0, -0.56, 0.05); parts.armR.add(item); parts.armR.rotation.x = -1.1; }
+  if (elder && D.hat) { if (woman) hat([g.sunhat, '#e8e0cc'], [g.ribbon, '#8a6a7a']); else hat([g.cap, pick(['#6a675e', '#8a7a5a', '#4a5668'])]); }
+  if (kind === 'stroller' && r() < 0.35) parts.bag = add(g.tote, mat(pick(['#e4d8bc', '#7a8a6a', '#c88a5a'])), parts.armL, 0, -0.3, 0.036);
+  if (kind === 'roadbike') hat([g.helmet, pick(['#f4f2ec', '#2a2a30', top])]);
+  if (kind === 'snacker') { add(g.item, mat(D.item), parts.armR, 0, -0.55, 0.062); parts.armR.rotation.x = -1.1; }
   if (kind === 'fisher') {
-    const hat = new THREE.Group(); hat.add(new THREE.Mesh(g.hat, mat('#4a5a4a')), new THREE.Mesh(g.crown, mat('#4a5a4a'))); head.add(hat);
-    const rod = new THREE.Mesh(g.rod, mat('#2a2622'));
-    rod.position.set(0, -0.5, 1.4);
+    hat([g.cap, '#4a5a4a']);
+    const rod = add(g.rod, mat('#2a2622'), parts.armR, 0, -0.5, 1.4);
     rod.rotation.x = 1.2;
-    parts.armR.add(rod);
     parts.armR.rotation.x = -0.9;
     parts.armL.rotation.x = -0.7;
     // 糸（竿の先から海へ）
-    const line = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 3, 3), mat('#d8d8d8'));
-    line.position.set(0.24, 0.55, 2.55);
-    body.add(line);
+    add(new THREE.CylinderGeometry(0.003, 0.003, 3, 3), mat('#d8d8d8'), body, 0.24, 0.55, 2.55, false);
   }
-  if (KINDS[kind].bike) {
-    const bike = new THREE.Group();
-    const frameC = kind === 'student' ? pick(['#a8acb0', '#3a5a8a', '#8a2a2a']) : pick(['#1a1a1e', '#e8e8e8', '#2a6ad8']);
-    for (const z of [-0.52, 0.52]) { const w = new THREE.Mesh(g.wheel, mat('#1e1e20')); w.position.set(0, 0.34, z); bike.add(w); }
-    const tube = (a, b, c = frameC) => {
-      const m = new THREE.Mesh(g.bar, mat(c));
-      const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
-      m.position.copy(va).add(vb).multiplyScalar(0.5);
-      m.scale.y = va.distanceTo(vb);
-      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
-      bike.add(m);
-    };
-    tube([0, 0.34, -0.52], [0, 0.82, -0.2]); tube([0, 0.34, 0.52], [0, 0.95, 0.42]); tube([0, 0.82, -0.2], [0, 0.95, 0.42]); tube([0, 0.34, -0.1], [0, 0.82, -0.2]);
-    tube([0, 0.34, -0.1], [0, 0.34, -0.52]);
-    tube([-0.24, 0.98, 0.42], [0.24, 0.98, 0.42], '#2a2a2a');
-    if (kind === 'student') { const basket = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.26), mat('#8a8e92')); basket.position.set(0, 0.88, 0.62); bike.add(basket); }
-    root.add(bike);
+  if (bike) {
+    const road = kind === 'roadbike', b = new THREE.Group();
+    add(g.frame, mat(D.frame), b);
+    add(road ? g.blackRoad : g.blackCity, mat('#1e1e20'), b);
+    if (!road) add(g.basket, mat('#8a8e92'), b);
+    // ペダル（こぐと回る）
+    parts.crank = new THREE.Group();
+    parts.crank.position.set(0, 0.34, -0.1);
+    for (const s of [-1, 1]) { add(g.item, mat('#2a2a2e'), parts.crank, s * 0.1, s * 0.15, 0, false).scale.set(1.1, 0.3, 0.8); add(new THREE.BoxGeometry(0.014, 0.15, 0.02), mat('#8a8e92'), parts.crank, s * 0.05, s * 0.075, 0, false); }
+    b.add(parts.crank);
+    root.add(b);
     // 乗った姿勢：サドルに腰かけて、前のハンドルに手をのばす
-    body.position.set(0, 0.06, -0.28);
-    torso.rotation.x = kind === 'roadbike' ? 0.75 : 0.25;
-    torso.position.z = kind === 'roadbike' ? 0.12 : 0.04;
-    head.position.z = kind === 'roadbike' ? 0.32 : 0.12;
-    head.position.y = kind === 'roadbike' ? 1.45 : 1.53;
-    for (const a of [parts.armL, parts.armR]) { a.rotation.x = kind === 'roadbike' ? -1.2 : -0.85; }
-  }
-  return { root, parts, label: KINDS[kind].labels[elder ? Math.floor(r() * 2) : Math.min(KINDS[kind].labels.length - 1, 2)] };
+    body.position.set(0, 0.92 - 0.86 * h, -0.24);
+    const lean = road ? 0.72 : 0.2, hip = 0.86;
+    torso.rotation.x = lean;
+    const at = (o, y) => { const d = y - hip; o.position.y = hip + d * Math.cos(lean); o.position.z = d * Math.sin(lean); };
+    at(torso, 1.18); at(neck, 1.5); at(collar, 1.472); at(head, 1.645); at(parts.armL, 1.4); at(parts.armR, 1.4);
+    neck.rotation.x = collar.rotation.x = lean; head.position.z += road ? 0.03 : 0;
+    // 手をハンドルへ
+    const A = parts.armL.position, ty = ((road ? 0.93 : 0.99) - body.position.y) / h - A.y, tz = ((road ? 0.47 : 0.33) - body.position.z) / h - A.z;
+    for (const [a, s] of [[parts.armL, -1], [parts.armR, 1]]) { a.rotation.x = -Math.atan2(tz, -ty) + 0.08; a.rotation.z = s * 0.1; a.scale.y = Math.min(1.25, Math.max(0.8, Math.hypot(ty, tz) / 0.52)); }
+    parts.pedal = (phase) => {
+      parts.crank.rotation.x = phase;
+      for (const [L, s] of [[parts.legL, -1], [parts.legR, 1]]) {
+        const y = 0.34 + Math.cos(phase) * 0.15 * s + 0.06, z = -0.1 + Math.sin(phase) * 0.15 * s;
+        reach(L, (y - body.position.y) / h - 0.86, (z - body.position.z) / h - 0.03);
+      }
+    };
+    parts.pedal(r() * 6);
+  } else stride(parts, 0.4, 0.25);
+  /** 同じ顔を、別の肌・髪の色で塗ったもの（銅像用） */
+  const faceAs = (s, hc) => faceMat(s, hc, style, 'round', woman);
+  return { root, parts, recolor, faceAs, label: KINDS[kind].labels[elder ? (woman ? 1 : 0) : Math.min(KINDS[kind].labels.length - 1, 2)] };
 }
 
 // ---------- どこにいるか ----------
@@ -385,8 +383,7 @@ export class People {
     const s = moving ? Math.sin(p.phase) : 0;
     if (bike) {
       // ペダルをこぐ
-      P.legL.rotation.x = -1.1 + Math.sin(p.phase) * 0.45;
-      P.legR.rotation.x = -1.1 - Math.sin(p.phase) * 0.45;
+      P.pedal(p.phase);
       return;
     }
     if (p.kind === 'fisher' || p.kind === 'commuter') {
@@ -394,11 +391,11 @@ export class People {
       if (talking) P.head.rotation.y = Math.sin(performance.now() / 600) * 0.08;
       return;
     }
-    P.legL.rotation.x = damp(P.legL.rotation.x, s * 0.55, 12, dt);
-    P.legR.rotation.x = damp(P.legR.rotation.x, -s * 0.55, 12, dt);
+    p.gait = damp(p.gait ?? 0, moving ? 1 : 0.12, 8, dt);
+    stride(P, p.phase, p.gait);
     if (p.kind !== 'snacker') P.armR.rotation.x = damp(P.armR.rotation.x, s * 0.45, 12, dt);
     P.armL.rotation.x = damp(P.armL.rotation.x, -s * 0.45, 12, dt);
-    P.torso.position.y = 1.18 + (moving ? Math.abs(Math.cos(p.phase)) * 0.025 : 0);
+    P.torso.position.y = 1.18 + (moving ? Math.abs(Math.cos(p.phase)) * 0.012 : 0);
     // 話しているあいだは、ときどきうなずく
     P.head.rotation.x = talking ? Math.max(0, Math.sin(performance.now() / 380)) * 0.12 : damp(P.head.rotation.x, 0, 4, dt);
   }
