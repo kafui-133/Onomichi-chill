@@ -9,11 +9,12 @@ import { canvasTexture, glowTexture, seededRandom, speckle } from './util.js';
 import { quality } from './quality.js';
 import { buildPerson } from './people.js';
 import { geos as personGeos } from './personModel.js';
+import { buildCityHall, buildMuseum, buildChamber } from './landmarks.js';
 import { lam, buildSignAtlas, buildRetroSignAtlas, buildShopInteriorAtlas, SHOP_INTERIOR_KINDS, labelTexture, QuadBatch, instancedBoxes, instancedChunks, windowMaterial, boxWallMaterial, grassTexture, shopGlass, shopWindowTexture } from './townKit.js';
 import {
   DATA, SEA_Y, BOUNDS, terrainY, groundY, surfaceY, addTread, addSolid, inSolid, walkable, ROADS, OTHER_ROADS, ARCADE_ROADS, nearAnyRoad, samplePath, roadLength, pointAlong,
   STREET_SHOPS, demAt, ALLEYS, COAST, distToCoast, straitAt, RAILS, CROSSINGS, TRAIN_TRACKS, ROPEWAY, SUMMIT, BENCHES, FERRY_ROUTES, POIS, onOnomichiSide, nearestRoad, inBuilding,
-  ROOFS, DECKS, addUpper, SANDO, KOJI, walkRoute, TAKEDA_PLAZA, FUJI_BEND, UNDERPASSES, railGroundY, inUnderpassCut, SCHOOL, inSchoolYard, schoolLocal, PLACES,
+  ROOFS, DECKS, addUpper, SANDO, KOJI, walkRoute, TAKEDA_PLAZA, FUJI_BEND, UNDERPASSES, railGroundY, inUnderpassCut, SCHOOL, inSchoolYard, schoolLocal, PLACES, cityClear,
 } from './townMap.js';
 
 const SURFACE_LIFT = { asphalt: 0.05, tile: 0.07, stone: 0.09 };
@@ -1561,6 +1562,8 @@ export class Town {
     const roofFlat = new THREE.Color('#8d8a85');
     const winList = [];
     const museumPolys = [];
+    const landmarkPolys = {};
+    const quadLists = [townGlass, townShut, townSign].flatMap((q) => [q.pos, q.uv, q.col, q.idx]);
     const alleyPts = [];
     for (const al of ALLEYS) for (const p of samplePath(al.pts, 0.8)) {
       for (const o of [-0.7, 0, 0.7]) alleyPts.push([p.x - Math.sin(p.angle) * o, p.z + Math.cos(p.angle) * o]);
@@ -1569,8 +1572,11 @@ export class Town {
       if (b.k === 'pagoda') continue; // 三重塔は模型で置く
       if (b.k === 'roof') continue;   // 屋根だけのもの（屋根つき歩道・桟橋の上屋）は _canopies で
       if (b.n === '展望台') continue;  // 頂上の展望台は、見晴らしのデッキとして別に作る
-      if (MUSEUM && Math.hypot(b.p.filter((_, k) => k % 2 === 0).reduce((t, v) => t + v, 0) / (b.p.length / 2) - MUSEUM.x, b.p.filter((_, k) => k % 2 === 1).reduce((t, v) => t + v, 0) / (b.p.length / 2) - MUSEUM.z) < 16) { museumPolys.push(b); continue; }  // 美術館は _museum で
+      if (MUSEUM && Math.hypot(b.p.filter((_, k) => k % 2 === 0).reduce((t, v) => t + v, 0) / (b.p.length / 2) - MUSEUM.x, b.p.filter((_, k) => k % 2 === 1).reduce((t, v) => t + v, 0) / (b.p.length / 2) - MUSEUM.z) < 16) { museumPolys.push(b); continue; }  // 美術館は landmarks.js で
       tb = b === mainStation ? tbStation : tbTown;
+      // 尾道市役所と商業会議所記念館は landmarks.js で建てる。ここでは、町の並びを決める乱数と占有マスだけを前と同じに進めて、できた壁や窓は捨てる
+      const landmark = b.n === '尾道市役所' || b.n === '尾道商業会議所記念館', drop = landmark ? [facadeWin, facadeSlab, winList, ...quadLists].map((l) => [l, l.length]) : null;
+      if (landmark) tb = new TriBatch();
       const poly = [];
       for (let k = 0; k < b.p.length; k += 2) poly.push([b.p[k], b.p[k + 1]]);
       if (poly.length < 3) continue;
@@ -1622,7 +1628,7 @@ export class Town {
       const wc = new THREE.Color(schoolB ? '#ecebe4' : station ? '#efede6' : u2 ? '#5a6068' : templeHall ? ['#5a3e2c', '#4e3626', '#634430'][Math.floor(r() * 3)] : walls[Math.floor(r() * walls.length)]);
       // 鉄筋コンクリートらしい大きな建物（学校・3階建て以上・広い建物）は、塗り壁にする。焦げ茶の板壁の色は、タイルの色に
       if (ONOMICHI && !station && !templeHall && !u2 && (schoolB || top - yMin >= 10 || area >= 260)) {
-        tb = tbBlock;
+        tb = landmark ? new TriBatch() : tbBlock;
         if (wc.r > wc.b * 1.9) wc.set(['#b8a894', '#a99a88', '#c2ab93', '#9c948a'][Math.abs(Math.round(pcx * 3 + pcz)) % 4]);
       }
       // ロープウェイ山麓駅の駅舎：板壁ではなく、模型の駅とそろいの白い塗り壁
@@ -1875,6 +1881,7 @@ export class Town {
           winList.push({ x: ax + (bx - ax) * t + ox * 0.08, y: yMin + 1.6 + f * 3, z: az + (bz - az) * t + oz * 0.08, sx: 1.1, sy: 0.85, sz: 1, ry: Math.atan2(ox, oz) });
         }
       }
+      if (landmark) { landmarkPolys[b.n] = poly; for (const [l, n] of drop) l.length = n; }
     }
     // 窓（昼は青みがかった暗いガラス）とベランダ
     for (const [list, shoji] of [[this.hallShoji, true], [this.hallRenji, false]]) if (list) {
@@ -1951,7 +1958,9 @@ export class Town {
       if (batch === tbStation) this.stationSimple = mesh;
     }
     if (this.stationPoly) this._stationModel();
-    if (museumPolys.length) this._museum(museumPolys);
+    if (museumPolys.length) buildMuseum(this, museumPolys);
+    if (landmarkPolys['尾道市役所']) buildCityHall(this);
+    if (landmarkPolys['尾道商業会議所記念館']) buildChamber(this, landmarkPolys['尾道商業会議所記念館']);
     // 夜の窓の灯り：家の窓と、ビルやマンションの窓。一つずつ、日と時間帯で点いたり消えたりする
     const nightWin = facadeWin.filter((_, i) => (i * 7919) % 4 !== 0).map((w) => ({ x: w.x + Math.sin(w.ry) * 0.05, y: w.y, z: w.z + Math.cos(w.ry) * 0.05, sx: 1.25, sy: 1.0, ry: w.ry }));
     this.world.scheduledWindows([...winList, ...nightWin]);
@@ -1987,10 +1996,12 @@ export class Town {
         list.push({ x: hx, z: hz, y: ground - 3, w, h: h + 3, d, rot: (r() - 0.5) * 0.3 + Math.round(r() * 2) * Math.PI / 2, roofH: 1.3 + r() * 0.8,
           wall: walls[Math.floor(r() * walls.length)], roof: roofs[Math.floor(r() * roofs.length)] });
         this.occupied.add(Math.floor(hx / 4) * 100003 + Math.floor(hz / 4));
-        addSolid(hx, hz, w, d, list[list.length - 1].rot);
+        const solid = addSolid(hx, hz, w, d, list[list.length - 1].rot);
+        if (cityClear(hx, hz)) (this.lotSolids ||= []).push(solid);
       }
     }
-    this._placeHouses(list, r);
+    // 市役所の西は駐車場なので、家を建てない（町の並びを決める乱数が動かないよう、決めたあとで取りのぞく。当たり判定は _moreHouses で外す）
+    this._placeHouses(list.filter((h) => !cityClear(h.x, h.z)), r);
     this.moreHouses = this._planHouses(walls, roofs);
   }
 
@@ -2102,7 +2113,9 @@ export class Town {
   /** 足す家（_planHouses）を建てる。ほかの物がすべて置かれたあとで、ぶつかるものはやめる */
   _moreHouses() {
     const lamps = new Set(this.lampPositions.map(([x, , z]) => Math.floor(x / 3) * 100003 + Math.floor(z / 3)));
+    for (const s of this.lotSolids || []) s.hw = s.hd = -1;
     const list = (this.moreHouses || []).filter((h) => {
+      if (cityClear(h.x, h.z)) return false;
       const c = Math.cos(h.rot), s2 = Math.sin(h.rot);
       for (let u = -1; u <= 1; u += 0.5) for (let v = -1; v <= 1; v += 0.5) {
         const lx = u * (h.w / 2 + 0.6), lz = v * (h.d / 2 + 0.6), x = h.x + lx * c + lz * s2, z = h.z - lx * s2 + lz * c;
@@ -2282,7 +2295,7 @@ export class Town {
         }
       };
       const A = M.along / 2, D = M.deep / 2;
-      row(-A, -D, A, -D, 0, -1); row(-A, -D, -A, D * 0.9, -1, 0); row(A, -D, A, D * 0.9, 1, 0);
+      row(-A, -D, -A, D * 0.9, -1, 0); row(A, -D, A, D * 0.9, 1, 0);
     }
     this.group.add(instancedChunks(clearTenman(tufts), this.grassMat, { detail: 70, cast: false, receive: true, geo: this.grassGeo }), this._leafy(shrubs, 'ball', { detail: 110 }), this._leafy(crowns, 'crown', { detail: 260 }));
     if (trunks.length) this.group.add(instancedChunks(clearTenman(trunks), this.barkMat, { detail: 260 }));
@@ -5324,78 +5337,6 @@ export class Town {
   }
 
   /** 三重塔のまわり：玉砂利、石の玉垣、参道の石灯籠、塔を囲む桜と松（尾道の、塔と桜の眺め） */
-  /**
-   * 尾道市立美術館：打ち放しのコンクリートの箱に、ガラスの正面と、木を組んだ深い庇。
-   * 地図の輪郭（ふたつの建物）をまとめた範囲に、正面を海側（下り坂）へ向けて建てる
-   */
-  _museum(polys) {
-    const pts = polys.flatMap((b) => { const a = []; for (let k = 0; k < b.p.length; k += 2) a.push([b.p[k], b.p[k + 1]]); return a; });
-    const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2;
-    const w = Math.max(...xs) - Math.min(...xs), d = Math.max(...zs) - Math.min(...zs);
-    const yMin = Math.min(...pts.map(([x, z]) => groundY(x, z)));
-    const yaw = downhillYaw(cx, cz, 10);             // 正面（+Z）を下り坂へ
-    const face = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);   // 地図の輪郭にそろえて90°刻みに
-    const along = Math.abs(Math.sin(face)) > 0.5 ? d : w, deep = Math.abs(Math.sin(face)) > 0.5 ? w : d;
-    const g = new THREE.Group();
-    const concrete = lam(0xbdbab2), concDark = lam(0xa8a59e), glass = litMaterial({ color: 0x7f98a4, emissive: 0xffd8a0, emissiveIntensity: 0 });
-    const wood = lam(0x9a7448), dark = lam(0x3a3836);
-    const H = 7.5;
-    const base = new THREE.Mesh(new THREE.BoxGeometry(along, 1.2, deep), concDark);
-    base.position.y = -0.4;
-    // 本体：奥の打ち放しの箱（2階建て）と、手前のガラスの吹き抜け
-    const back = new THREE.Mesh(new THREE.BoxGeometry(along, H, deep * 0.62), concrete);
-    back.position.set(0, H / 2, -deep * 0.19);
-    const hall = new THREE.Mesh(new THREE.BoxGeometry(along * 0.62, H - 1.2, deep * 0.34), glass);
-    hall.position.set(-along * 0.12, (H - 1.2) / 2, deep * 0.3);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(along * 0.3, H - 2.5, deep * 0.34), concrete);
-    wing.position.set(along * 0.35, (H - 2.5) / 2, deep * 0.3);
-    [back, hall, wing].forEach((m) => { m.castShadow = true; m.receiveShadow = true; });
-    g.add(base, back, hall, wing);
-    // ガラスの縦の桟
-    for (let x = -along * 0.43; x <= along * 0.19; x += 1.6) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.08, H - 1.2, 0.08), dark);
-      m.position.set(x, (H - 1.2) / 2, deep * 0.47 + 0.02);
-      g.add(m);
-    }
-    // 打ち放しの型枠の穴（Pコン）の目
-    const dots = [];
-    for (let x = -along / 2 + 0.6; x < along / 2; x += 0.9) for (let y = 0.45; y < H; y += 0.6) dots.push({ x, y, z: -deep * 0.5 - 0.01, sx: 0.05, sy: 0.05, sz: 0.02, color: '#8e8b84' });
-    g.add(instancedBoxes(dots, lam(0xffffff), { cast: false }));
-    // 木を組んだ深い庇（ガラスの吹き抜けの前、格子状）
-    const lat = [];
-    const ly = H - 0.9, lz0 = deep * 0.47, lz1 = deep * 0.47 + 4.5;
-    for (let x = -along * 0.45; x <= along * 0.2; x += 0.7) lat.push({ x, y: ly, z: (lz0 + lz1) / 2, sx: 0.14, sy: 0.24, sz: lz1 - lz0, color: '#9a7448' });
-    for (let z = lz0; z <= lz1; z += 0.7) lat.push({ x: -along * 0.12, y: ly - 0.26, z, sx: along * 0.66, sy: 0.14, sz: 0.14, color: '#8a6640' });
-    g.add(instancedBoxes(lat, lam(0xffffff)));
-    for (const x of [-along * 0.43, along * 0.18]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.3, ly, 0.3), wood);
-      col.position.set(x, ly / 2, lz1 - 0.3);
-      g.add(col);
-    }
-    // 館名
-    const tex = labelTexture('尾道市立美術館', { w: 1024, h: 160, size: 92, bg: '#bdbab2', fg: '#3a3836' });
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.0), litMaterial({ map: tex }));
-    sign.position.set(along * 0.35, H - 3.2, deep * 0.47 + 0.02);
-    g.add(sign);
-    g.remove(sign);
-    const sg = new THREE.Group();   // 館名は、模型に差しかえても残す
-    sg.add(sign);
-    for (const o of [g, sg]) { o.position.set(cx, yMin + 0.6, cz); o.rotation.y = face; }
-    this.group.add(g, sg);
-    this.specialSignMats.push(glass);   // 夜はガラスの吹き抜けに灯り
-    // Blender で作った美術館（assets/models/museum.glb、間口46m×奥行34m）を、地図の輪郭の大きさに合わせて建てる
-    this._swapModel('museum', g, (m) => {
-      m.position.set(cx, yMin + 0.6, cz);
-      m.rotation.y = face;
-      m.scale.set(along / 46, 1, deep / 34);
-      sign.position.z = deep * 0.47 + 0.06;
-      sign.position.y = 3.6;
-    });
-    addSolid(cx, cz, Math.abs(Math.sin(face)) > 0.5 ? deep : along, Math.abs(Math.sin(face)) > 0.5 ? along : deep, 0);
-    this.museumBox = { x: cx, z: cz, y: yMin + 0.6, face, along, deep };
-  }
-
   _pagodaGrounds(x, z) {
     const r = seededRandom('tenneiji');
     const tb = new TriBatch();
@@ -7291,18 +7232,30 @@ export class Town {
     const r = seededRandom('cars');
     const kei = [], keiGlass = [], sedan = [], sedanGlass = [], wheels = [], lights = [], roofSigns = [];
     const COLORS = ['#f2f2ee', '#f2f2ee', '#c8ccd0', '#2a2c30', '#e8d8b0', '#a8c8d8', '#d8a0a8', '#8a9aa0', '#b03a2e', '#e8e0c8'];
-    // 車の形：横から見た輪郭（長さ1・高さ1）を、幅の向きにのばす。窓は、輪郭の内側の台形
-    const profile = (pts, depth = 1) => {
-      const sh = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
-      const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false });
-      g.translate(0, 0, -depth / 2);
-      return g;
+    // 車体：下半分はホイールアーチのあるボディ（角を丸く）、上は少し細い屋根と柱。窓はその内がわの暗いガラス
+    const CAR = (low, roof, glass, wx, wr, H, L, W) => {
+      const parts = [], add = (g, y = 0) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); parts.push(g.translate(0, y, 0)); };
+      const solid = (pts, wid, arch, bev) => {
+        const s = new THREE.Shape(), P = pts.map(([x, y]) => new THREE.Vector2(x * L, y * H)), n = P.length;
+        // 角を、二次曲線で丸める
+        for (let k = 0; k < n; k++) {
+          const a = P[(k + n - 1) % n], b = P[k], c = P[(k + 1) % n], q = (u, v) => { const d = Math.min(0.12, u.distanceTo(v) * 0.4); return v.clone().lerp(u, d / u.distanceTo(v)); }, p0 = q(a, b), p1 = q(c, b);
+          if (k) s.lineTo(p0.x, p0.y); else s.moveTo(p0.x, p0.y);
+          s.quadraticCurveTo(b.x, b.y, p1.x, p1.y);
+          if (arch && k === 0) for (const x of [-wx * L, wx * L]) { s.lineTo(x - wr, b.y); s.absarc(x, 0.3, wr, Math.PI + Math.asin((0.3 - b.y) / wr), -Math.asin((0.3 - b.y) / wr), true); }
+        }
+        s.closePath();
+        return new THREE.ExtrudeGeometry(s, { depth: wid - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.6, bevelOffset: -bev * 0.6, bevelSegments: 2, curveSegments: 5 }).translate(0, 0, -wid / 2 + bev);
+      };
+      add(solid(low, W, true, 0.07));
+      add(solid(roof, W * 0.88, false, 0.04));
+      const body = mergeGeometries(parts).scale(1 / L, 1 / H, 1 / W);
+      return { body, glass: solid(glass, W * 0.9, false, 0.03).scale(1 / L, 1 / H, 1 / W) };
     };
-    const KEI = { body: profile([[-0.5, 0.18], [0.5, 0.18], [0.5, 0.45], [0.42, 0.53], [0.3, 0.57], [0.16, 0.95], [-0.43, 0.98], [-0.5, 0.88]]),
-      glass: profile([[0.27, 0.6], [0.15, 0.9], [-0.41, 0.92], [-0.47, 0.62]], 1.02) };
-    const SEDAN = { body: profile([[-0.5, 0.2], [0.5, 0.2], [0.5, 0.45], [0.24, 0.52], [0.08, 0.86], [-0.22, 0.88], [-0.37, 0.56], [-0.5, 0.53]]),
-      glass: profile([[0.21, 0.55], [0.07, 0.82], [-0.21, 0.84], [-0.33, 0.56]], 1.02) };
-    const addCar = (x, z, ang, color, taxi = false) => {
+    // 屋根は、窓の上の細い板と、前後の柱のかわりの台形（窓が横からも前からも見えるよう、薄く）
+    const KEI = CAR([[-0.5, 0.15], [0.5, 0.15], [0.5, 0.44], [0.44, 0.53], [0.29, 0.59], [-0.49, 0.6]], [[-0.45, 0.93], [0.14, 0.93], [0.08, 1.0], [-0.4, 1.0]], [[0.3, 0.57], [0.14, 0.95], [-0.44, 0.95], [-0.48, 0.57]], 0.32, 0.36, 1.65, 3.4, 1.48);
+    const SEDAN = CAR([[-0.5, 0.16], [0.5, 0.16], [0.5, 0.46], [0.42, 0.54], [0.22, 0.6], [-0.36, 0.63], [-0.49, 0.6]], [[-0.24, 0.93], [0.07, 0.93], [0.03, 0.99], [-0.2, 0.99]], [[0.24, 0.58], [0.06, 0.95], [-0.23, 0.95], [-0.39, 0.6]], 0.32, 0.38, 1.5, 4.6, 1.7);
+    const addCar = (x, z, ang, color, taxi = false, sign = taxi) => {
       const y = groundY(x, z), tx = Math.cos(ang), tz = Math.sin(ang), nx = -tz, nz = tx, ry = -ang;
       const L = taxi ? 4.6 : 3.4, W = taxi ? 1.7 : 1.48, H = taxi ? 1.5 : 1.65;
       (taxi ? sedan : kei).push({ x, y, z, sx: L, sy: H, sz: W, ry, color });
@@ -7312,7 +7265,7 @@ export class Town {
         lights.push({ x: x + tx * (L / 2 + 0.01) + nx * v * (W / 2 - 0.25), y: y + 0.6, z: z + tz * (L / 2 + 0.01) + nz * v * (W / 2 - 0.25), sx: 0.04, sy: 0.14, sz: 0.3, ry, color: '#f4f0e0' });
         lights.push({ x: x - tx * (L / 2 + 0.01) + nx * v * (W / 2 - 0.2), y: y + (taxi ? 0.68 : 0.75), z: z - tz * (L / 2 + 0.01) + nz * v * (W / 2 - 0.2), sx: 0.04, sy: 0.18, sz: 0.22, ry, color: '#b8302a' });
       }
-      if (taxi) roofSigns.push({ x: x - tx * L * 0.07, y: y + H * 0.88 + 0.09, z: z - tz * L * 0.07, sx: 0.22, sy: 0.18, sz: 0.5, ry, color: '#f0d040' });
+      if (sign) roofSigns.push({ x: x - tx * L * 0.07, y: y + H * 0.88 + 0.09, z: z - tz * L * 0.07, sx: 0.22, sy: 0.18, sz: 0.5, ry, color: '#f0d040' });
       addSolid(x, z, L, W, -ang);
     };
     // 平地の細い道のわき（道と建物のあいだの空き地）
@@ -7356,13 +7309,15 @@ export class Town {
         }
       }
     }
+    for (const q of this.lotCars || []) addCar(q.x, q.z, q.ang, COLORS[Math.floor(q.pick * COLORS.length)], q.sedan, false);   // 市役所の駐車場
     if (!kei.length && !sedan.length) return;
     const bodyG = new THREE.Group();
     bodyG.name = 'cars';
-    if (kei.length) bodyG.add(instancedChunks(kei, lam(0xffffff), { detail: 160, geo: KEI.body }), instancedChunks(keiGlass, lam(0xffffff), { detail: 160, cast: false, geo: KEI.glass }));
-    if (sedan.length) bodyG.add(instancedChunks(sedan, lam(0xffffff), { detail: 160, geo: SEDAN.body }), instancedChunks(sedanGlass, lam(0xffffff), { detail: 160, cast: false, geo: SEDAN.glass }));
+    const paint = litMaterial({ color: 0xffffff, plain: true, roughness: 0.38, metalness: 0.12 }), pane = litMaterial({ color: 0xffffff, plain: true, roughness: 0.18, metalness: 0.3 });
+    if (kei.length) bodyG.add(instancedChunks(kei, paint, { detail: 160, geo: KEI.body }), instancedChunks(keiGlass, pane, { detail: 160, cast: false, geo: KEI.glass }));
+    if (sedan.length) bodyG.add(instancedChunks(sedan, paint, { detail: 160, geo: SEDAN.body }), instancedChunks(sedanGlass, pane, { detail: 160, cast: false, geo: SEDAN.glass }));
     this.group.add(bodyG);
-    this.group.add(instancedChunks(wheels, lam(0xffffff), { detail: 110, cast: false, geo: new THREE.CylinderGeometry(0.5, 0.5, 1, 10) }));
+    this.group.add(instancedChunks(wheels, lam(0xffffff), { detail: 110, cast: false, geo: new THREE.CylinderGeometry(0.5, 0.5, 1, 16) }));
     this.group.add(instancedChunks(lights, lam(0xffffff), { detail: 90, cast: false }));
     if (roofSigns.length) this.group.add(instancedChunks(roofSigns, lam(0xffffff), { detail: 120 }));
     this.parkedCarCount = n;

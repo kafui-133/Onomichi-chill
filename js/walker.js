@@ -25,6 +25,7 @@ export class Walker {
     this.bobPhase = 0;
     this.moving = 0;
     this.onStep = null;
+    this.benches = [];   // 上の階（市役所の屋上）のベンチ { x, z, y, yaw, upper }
     this.upper = null;   // 歩道橋・駅のテラスなど、上の階にいるときの足もとの高さ
 
     window.addEventListener('keydown', (e) => {
@@ -80,6 +81,12 @@ export class Walker {
 
   stand() {
     if (!this.seat) return;
+    // 上の階のベンチは、そのすぐ後ろに立つ
+    if (this.seat.upper != null) {
+      const s = this.seat;
+      this.enter(s.x + Math.sin(s.yaw) * 1.1, s.z + Math.cos(s.yaw) * 1.1, this.controls.yaw, this.controls.pitch, s.upper);
+      return;
+    }
     // ベンチの後ろ（陸側）の道に立つ
     const p = clampToRoads(this.seat.x + Math.sin(this.seat.yaw) * 1.2, this.seat.z + Math.cos(this.seat.yaw) * 1.2);
     this.x = p.x;
@@ -93,6 +100,7 @@ export class Walker {
   }
 
   nearBench() {
+    if (this.upper != null) { const b = this.benches.find((q) => Math.abs(this.upper - q.upper) < 0.6 && Math.hypot(this.x - q.x, this.z - q.z) < 2.2); if (b) return b; }
     return BENCHES.find((b) => Math.hypot(this.x - b.x, this.z - b.z) < 2.2) || null;
   }
 

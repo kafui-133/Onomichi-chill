@@ -205,6 +205,7 @@ allCats.forEach((c) => {
 
 // ---------- 町歩き ----------
 const walker = new Walker(controls);
+walker.benches = town.cityHall?.benches ?? [];
 walker.onStep = (surface) => audio.footstep(surface, zoneWeights(walker.x, walker.z).arcade);
 
 function fadeTo(fn) {
@@ -334,6 +335,8 @@ function nearRopewayStop() {
   if (Math.hypot(walker.x - ROPEWAY_STOPS.top.x, walker.z - ROPEWAY_STOPS.top.z) < 20) return 'down';
   return null;
 }
+// 市役所のエレベーター（1階のテラス ⇔ 屋上）
+const nearLift = () => (mode === 'walk' && !walker.seat && walker.upper != null ? town.cityHall?.lifts.find((l) => Math.abs(l.upper - walker.upper) < 0.6 && Math.hypot(l.x - walker.x, l.z - walker.z) < 2.4) : null);
 function startRide(dir) {
   ride = { dir: dir === 'up' ? 1 : -1, t: dir === 'up' ? 0 : 1 };
   diary.ropeway();
@@ -367,6 +370,7 @@ let rideDir = null;
 function doAction(action = actions[0]) {
   if (!action) return;
   if (action === 'skipride' && ride) { ride.t = ride.dir > 0 ? 1 : 0; return; }
+  if (action === 'lift') { const l = nearLift(); if (l) { audio.chime(); walker.enter(l.to.x, l.to.z, l.to.yaw, l.to.pitch, l.to.upper); toast(l.say, 2600); labelTimer = 0; } return; }
   if (action === 'ropeway' && rideDir) { startRide(rideDir); return; }
   if (action === 'deck' && actionShop) { walker.sit(actionShop.seat); diary.summit(); toast('展望台から、尾道水道を見わたす', 3000); return; }
   if (action === 'shop' && actionShop) { food.openShop(actionShop); return; }
@@ -893,6 +897,7 @@ function frame(fixedDt) {
       else if (walker.crouching) actions.push('rise');
       else if (!ride) {
         if (rideDir) actions.push('ropeway');
+        if (nearLift()) actions.push('lift');
         if (actionShop) actions.push(actionShop.type === 'deck' ? 'deck' : actionShop.type === 'temple' ? 'pray' : 'shop');
         if (walker.nearDoor()) actions.push('home');
         if (walker.nearBench()) actions.push('sit');
@@ -908,6 +913,7 @@ function frame(fixedDt) {
     if (ride) actions = ['skipride'];
     const label = (a) => a === 'skipride' ? (ride.dir > 0 ? 'すぐに山頂駅へ' : 'すぐに山麓駅へ')
       : a === 'ropeway' ? (rideDir === 'up' ? 'ロープウェイに乗る（山頂へ）' : 'ロープウェイに乗る（山麓へ）')
+      : a === 'lift' ? nearLift()?.label ?? ''
       : a === 'deck' ? '展望台にのぼる'
       : a === 'pray' ? (koji.has(actionShop.name) ? `${actionShop.name}で手を合わせる` : `${actionShop.name}にお参りする`)
       : a === 'stand' && walker.seat && walker.seat.kind === 'deck' ? '展望台をおりる'

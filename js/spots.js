@@ -2,6 +2,7 @@
 // townMap.js の PLACES は、家の置き場所などを決めるのにも使うので、増やす分はここに分けておく
 import { PLACES, ROADS, KOJI, POIS, nearestRoad, samplePath, terrainY, inBuilding, inSolid, placeName } from './townMap.js';
 import { TEMPLE_FRONTS, TEMPLE_GATES, TEMPLE_SIGNS } from './town.js';
+import { LANDMARKS } from './landmarks.js';
 
 export const CATEGORIES = [
   { id: 'fav', label: '★ お気に入り' },
@@ -64,7 +65,11 @@ export function spots(lampPositions = []) {
   const view = (cat, label, n, dist, r) => { const p = poi(n); if (p) add(cat, viewSpot(label, p.x, p.z, dist, r)); };
   const frontView = (n) => { const f = TEMPLE_FRONTS.get(n); if (f) add('sight', viewSpot(n, f.x, f.z, 12, 1.5, f)); else view('sight', n, n, 20, 8); };
   view('sight', '尾道城', '尾道城', 46, 15);
-  view('sight', '尾道市立美術館', '尾道市立美術館', 44, 24);
+  // 美術館：北の道から見る、入口のある新館
+  { const f = LANDMARKS.museum; if (f) { add('sight', viewSpot('尾道市立美術館', f.north.x, f.north.z, 13, 1.5, f.north)); } }
+  { const f = LANDMARKS.chamber; if (f) add('sight', viewSpot('尾道商業会議所記念館', f.x, f.z, 14, 1.5, f)); }
+  // 市役所：西の広場ごしの正面と、屋上の展望デッキ（上の階に着く）
+  { const c = LANDMARKS.city; if (c) { add('sight', { id: '尾道市役所', name: '尾道市役所', ...c.view }); add('sight', { id: '尾道市役所 屋上展望デッキ', name: '尾道市役所 屋上展望デッキ', ...c.deck }); } }
   { const f = TEMPLE_FRONTS.get('ONOMICHI U2'); if (f) add('sight', viewSpot('ONOMICHI U2', f.x, f.z, 17, 3, f)); }
   frontView('おのみち歴史博物館');
   frontView('おのみち映画資料館');
