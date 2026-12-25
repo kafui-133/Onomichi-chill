@@ -838,6 +838,7 @@ export function addSolid(x, z, w, d, rot = 0) {
       solids.get(k).push(s);
     }
   }
+  return s;
 }
 export function inSolid(x, z) {
   const list = solids.get(Math.floor(x / SOLID_CELL) * 100003 + Math.floor(z / SOLID_CELL));
@@ -848,6 +849,28 @@ export function inSolid(x, z) {
     return Math.abs(u) < s.hw && Math.abs(v) < s.hd;
   });
 }
+// 尾道市役所の向き（+X が東、+Z が海）と、その西の空き地（広場と駐車場）
+export const CITY = (() => {
+  const b = DATA.buildings.find((q) => q.n === '尾道市役所'), p = [];
+  if (!b) return null;
+  for (let k = 0; k < b.p.length; k += 2) p.push([b.p[k], b.p[k + 1]]);
+  const c = p.reduce((s, q) => [s[0] + q[0] / p.length, s[1] + q[1] / p.length], [0, 0]), [A, B, C, D] = p;
+  let dx = B[0] - A[0] + C[0] - D[0], dz = B[1] - A[1] + C[1] - D[1];
+  if (dx > 0) { dx = -dx; dz = -dz; }   // 東は -x
+  const L = Math.hypot(dx, dz), u = [dx / L, dz / L], n = [-u[1], u[0]];
+  return { c, u, n, lot: { x0: -110, x1: -44.5, z0: -28, z1: 26 }, at: (x, z) => [c[0] + u[0] * x + n[0] * z, c[1] + u[1] * x + n[1] * z] };
+})();
+export function inCityLot(x, z, m = 0) {
+  if (!CITY) return false;
+  const dx = x - CITY.c[0], dz = z - CITY.c[1], a = dx * CITY.u[0] + dz * CITY.u[1], b = dx * CITY.n[0] + dz * CITY.n[1], { x0, x1, z0, z1 } = CITY.lot;
+  return a > x0 - m && a < x1 + m && b > z0 - m && b < z1 + m;
+}
+/** 市役所のまわりで、埋める家を建てないところ（西の駐車場と、北の歩道ぞい） */
+export function cityClear(x, z) {
+  if (!CITY) return false;
+  const dx = x - CITY.c[0], dz = z - CITY.c[1], a = dx * CITY.u[0] + dz * CITY.u[1], b = dx * CITY.n[0] + dz * CITY.n[1];
+  return inCityLot(x, z, 4) || (Math.abs(a) < 50 && b > -33 && b < 0);
+}
 const FREE_HEIGHT = 7;  // 海面からこの高さまでの平地
 const FREE_REACH = 14;  // 道からこの距離まで
 /** その場所に立てるか（道の上、または道の近くの平地で、建物や海でないところ） */
@@ -857,6 +880,7 @@ export function walkable(x, z) {
   if (n.road.covered) return false;
   // 竹田像の広場の中は、どこでも歩ける（像・ベンチ・塀のところをのぞく）
   if (Math.hypot(x - TAKEDA_PLAZA.x, z - TAKEDA_PLAZA.z) < TAKEDA_PLAZA.r - 0.3) return !inSolid(x, z);
+  if (inCityLot(x, z)) return !inSolid(x, z) && !inBuilding(x, z);   // 市役所の西の広場と駐車場
   // 校庭の中も、どこでも歩ける（フェンス・遊具のところをのぞく）
   if (inSchoolYard(x, z, -0.3)) return !inSolid(x, z) && !inBuilding(x, z);
   // 道から離れていても、岸壁ぞい（突堤・桟橋の先まで）は歩ける
@@ -1132,6 +1156,11 @@ export function placeName(x, z) {
   if (Math.hypot(x - HOUSE_DOOR.x, z - HOUSE_DOOR.z) < 7) return '坂の上の空き家';
   if (Math.hypot(x - TAKEDA_PLAZA.x, z - TAKEDA_PLAZA.z) < TAKEDA_PLAZA.r + 1) return '竹田の像の広場';
   if (inSchoolYard(x, z, 2)) return '土堂小学校';
+  if (CITY) {
+    const dx = x - CITY.c[0], dz = z - CITY.c[1], u = dx * CITY.u[0] + dz * CITY.u[1], v = dx * CITY.n[0] + dz * CITY.n[1];
+    if (u > -62 && u < 43 && v > -23 && v < 25) return '尾道市役所';
+    if (u > -110 && u <= -62 && v > -25 && v < 25) return '市役所の駐車場';
+  }
   const n = nearestRoad(x, z);
   if (n.road.covered) return `本通り商店街　${n.road.name}`;
   if (FERRY_PIERS.some((p) => Math.hypot(p.x - x, p.z - z) < 25)) return '渡船のりば';
