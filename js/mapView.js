@@ -1,7 +1,7 @@
 // 手帳の地図：実データ（OpenStreetMap＋国土地理院の標高）から、海・陸・道・線路・名所を描く。
 // 名所の印か名前を押すと、その場所へ移動できる。地図の道を押すと、そこへ行くか、お気に入りに登録できる。
 import { drawCatFace } from './zukan.js';
-import { DATA, SEA_Y, ROADS, OTHER_ROADS, RAILS, ARCADE_ROADS, FERRY_PIERS, ATTRIBUTION, KOJI } from './townMap.js';
+import { DATA, SEA_Y, ROADS, OTHER_ROADS, RAILS, ARCADE_ROADS, EAST_ARCADES, FERRY_PIERS, ATTRIBUTION, KOJI } from './townMap.js';
 
 import { spots, roadSpot, Favorites, CATEGORIES, FAV_MAX, FAV_NAME } from './spots.js';
 
@@ -87,7 +87,7 @@ export class MapView {
     if (this.fav.full) { this.say(`お気に入りは ${FAV_MAX} か所までです。どれかを消してから、登録してください`, 4000); return; }
     // 名前のない路地は、近くの場所の名をつける（あとで変えられる）
     let name = spot.name;
-    if (!/のあたり|　|場|駅|の道/.test(name) && !spots(this.lamps()).some((p) => p.name === name) && !ARCADE_ROADS.some((a) => a.name === name)) {
+    if (!/のあたり|　|場|駅|の道/.test(name) && !spots(this.lamps()).some((p) => p.name === name) && ![...ARCADE_ROADS, ...EAST_ARCADES].some((a) => a.name === name)) {
       let near = null;
       for (const p of spots(this.lamps())) { const d = Math.hypot(p.x - spot.x, p.z - spot.z); if (d < 160 && (!near || d < near.d)) near = { d, name: p.name.replace(/（.*）/, '') }; }
       if (near) name = `${near.name}の近く`;
@@ -235,6 +235,7 @@ export class MapView {
     };
     OTHER_ROADS.forEach((r) => drawRoad(r, 0.35));
     ROADS.forEach((r) => drawRoad(r, 1));
+    EAST_ARCADES.forEach((r) => drawRoad({ ...r, surface: 'tile', covered: true }, 1));
     g.globalAlpha = 1;
     g.setLineDash([]);
 
@@ -255,7 +256,7 @@ export class MapView {
     g.font = '11px "Shippori Mincho", serif';
     g.textAlign = 'center';
     g.fillStyle = '#6a3a1a';
-    for (const r of ARCADE_ROADS) {
+    for (const r of [...ARCADE_ROADS, ...EAST_ARCADES]) {
       if (!r.name) continue;
       const m = r.pts[Math.floor(r.pts.length / 2)];
       g.fillText(r.name, sx(m[0]), sy(m[1]) + 14);

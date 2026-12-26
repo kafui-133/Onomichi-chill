@@ -9,11 +9,12 @@ import { canvasTexture, glowTexture, seededRandom, speckle } from './util.js';
 import { quality } from './quality.js';
 import { buildPerson } from './people.js';
 import { geos as personGeos } from './personModel.js';
-import { buildCityHall, buildMuseum, buildChamber } from './landmarks.js';
+import { buildCityHall, buildMuseum, buildChamber, LANDMARKS } from './landmarks.js';
+import { ARCADE_LOOK, SoftBatch, arcadeRoof, arcadeGate, templeBoard, bathFront, otabisho, ceilingTexture, skylightTexture, slabTexture, tactileTexture, facadeAtlas, hangingAtlas } from './arcade.js';
 import { lam, buildSignAtlas, buildRetroSignAtlas, buildShopInteriorAtlas, SHOP_INTERIOR_KINDS, labelTexture, QuadBatch, instancedBoxes, instancedChunks, windowMaterial, boxWallMaterial, grassTexture, shopGlass, shopWindowTexture } from './townKit.js';
 import {
   DATA, SEA_Y, BOUNDS, terrainY, groundY, surfaceY, addTread, addSolid, inSolid, walkable, ROADS, OTHER_ROADS, ARCADE_ROADS, nearAnyRoad, samplePath, roadLength, pointAlong,
-  STREET_SHOPS, demAt, ALLEYS, COAST, distToCoast, straitAt, RAILS, CROSSINGS, TRAIN_TRACKS, ROPEWAY, SUMMIT, BENCHES, FERRY_ROUTES, POIS, onOnomichiSide, nearestRoad, inBuilding,
+  STREET_SHOPS, EAST_ARCADES, eastArcade, demAt, ALLEYS, COAST, distToCoast, straitAt, RAILS, CROSSINGS, TRAIN_TRACKS, ROPEWAY, SUMMIT, BENCHES, FERRY_ROUTES, POIS, onOnomichiSide, nearestRoad, inBuilding,
   ROOFS, DECKS, addUpper, SANDO, KOJI, walkRoute, TAKEDA_PLAZA, FUJI_BEND, UNDERPASSES, railGroundY, inUnderpassCut, SCHOOL, inSchoolYard, schoolLocal, PLACES, cityClear,
 } from './townMap.js';
 
@@ -257,29 +258,6 @@ function pointInPoly(x, z, poly) {
 }
 
 /** 三角形をためて1つのジオメトリにする（頂点色つき） */
-/** 商店街のトタン：縦の波板に、さびと汚れ */
-function arcadeTinTexture() {
-  const r = seededRandom('tin');
-  return canvasTexture(128, 128, (g, w, h) => {
-    g.fillStyle = '#c9c1ae';
-    g.fillRect(0, 0, w, h);
-    for (let x = 0; x < w; x += 8) {
-      g.fillStyle = 'rgba(255,255,255,0.16)'; g.fillRect(x, 0, 3, h);
-      g.fillStyle = 'rgba(40,30,20,0.16)'; g.fillRect(x + 5, 0, 2, h);
-    }
-    for (let k = 0; k < 40; k++) {
-      const x = r() * w, y = r() * h, rr = 2 + r() * 6;
-      const grd = g.createRadialGradient(x, y, 0, x, y, rr);
-      grd.addColorStop(0, `rgba(${Math.round(120 + r() * 40)},${Math.round(60 + r() * 20)},30,${(0.2 + r() * 0.2).toFixed(2)})`);
-      grd.addColorStop(1, 'rgba(120,60,30,0)');
-      g.fillStyle = grd; g.fillRect(x - rr, y - rr, rr * 2, rr * 2);
-    }
-    // さびの垂れ
-    for (let k = 0; k < 22; k++) { g.fillStyle = `rgba(110,60,30,${(0.1 + r() * 0.15).toFixed(2)})`; g.fillRect(Math.floor(r() * 16) * 8 + 5, r() * h, 2, 20 + r() * 60); }
-    g.fillStyle = 'rgba(60,50,40,0.18)'; g.fillRect(0, h - 10, w, 10);
-  });
-}
-
 /** シャッター：細かい横のひだと、下の取っ手 */
 function shutterTexture() {
   return canvasTexture(64, 128, (g, w, h) => {
@@ -489,6 +467,7 @@ export class Town {
     this._jodoji();
     this._moreHouses();
     this._moreGreen();
+    this._arcadeEast();
     this._train();
     this._mergeStatic();
     if (ONOMICHI) this._tileLarge();
@@ -1176,12 +1155,16 @@ export class Town {
       tile: mk('tile', -2, 'pave', { by: 'uv', tile: [2 / 1.8, 2 / 1.8], tone: 1, gain: 1.45, sky: 0.35 }),
       stone: mk('stone', -3, 'pave', { by: 'uv', tile: [1.25, 1.6 / 1.8], tone: 1, gain: 1.35, sky: 0.55, edge: 'kerb' }),
     };
-    const batches = { asphalt: new TriBatch(), tile: new TriBatch(), stone: new TriBatch() };
+    // 商店街は、通りごとに色のちがう大きな石板
+    mats.slab = surf('granite', { map: slabTexture(), vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }, { by: 'uv', keep: true, tile: [1.4, 1.4], bump: 0.5, gain: 1.9, sky: 0.5 });
+    const batches = { asphalt: new TriBatch(), tile: new TriBatch(), stone: new TriBatch(), slab: new TriBatch() };
+    const paves = Object.fromEntries(Object.entries(ARCADE_LOOK).map(([k, v]) => [k, new THREE.Color(v.pave || '#aaa49a').multiply(new THREE.Color(1.08, 1, 0.84))]));
     const white = new THREE.Color(1, 1, 1);
     // v 方向（道の長さ）の模様の大きさ
     const vScale = { asphalt: 8, tile: 2, stone: 1.6 };
     for (const road of [...ROADS, ...OTHER_ROADS]) {
-      const tb = batches[road.surface];
+      const eastRoad = { 中央街: '絵のまち通り', 尾道通り: '尾道通り' }[road.name];   // 東のアーケードの道
+      const tb = batches[road.covered || eastRoad ? 'slab' : road.surface];
       const lift = SURFACE_LIFT[road.surface];
       const hw = road.width / 2;
       const across = Math.max(1, Math.ceil(road.width / 2.2));
@@ -1192,7 +1175,7 @@ export class Town {
       for (let i = 0; i < s.length - 1; i++) {
         const a = s[i], b = s[i + 1];
         const L = Math.hypot(b.x - a.x, b.z - a.z);
-        const v1 = v + L / vScale[road.surface];
+        const v1 = v + L / vScale[road.surface], pave = road.covered ? paves[road.name] : eastRoad ? paves[eastRoad] : white;
         if (stairs?.covers(a, b)) { v = v1; continue; }
         const na = { x: -Math.sin(a.angle), z: Math.cos(a.angle) }, nb = { x: -Math.sin(b.angle), z: Math.cos(b.angle) };
         for (let k = 0; k < across; k++) {
@@ -1205,7 +1188,7 @@ export class Town {
             if (inside(a, na) || inside(b, nb)) { if (k === 0) u0 = Math.min(u1, 0.2); if (k === across - 1) u1 = Math.max(u0, 0.8); }
           }
           // 上を向く面になる順番（左→右→右先→左先）
-          tb.quad(P(a, na, o0), P(a, na, o1), P(b, nb, o1), P(b, nb, o0), white, [u0, v, u1, v, u1, v1, u0, v1]);
+          tb.quad(P(a, na, o0), P(a, na, o1), P(b, nb, o1), P(b, nb, o0), pave, [u0, v, u1, v, u1, v1, u0, v1]);
         }
         v = v1;
       }
@@ -3008,61 +2991,56 @@ export class Town {
   }
 
   // ---------- 本通り商店街：アーケードの屋根と店先 ----------
-  _arcade() {
-    // 昭和の商店街：鉄骨のトラスに明かり取りの屋根、さびたトタンの壁、シャッターの閉まった店、
+  _arcade() { this._arcadeRow(ARCADE_ROADS, this.r); }
+
+  /** 東のアーケード（絵のまち通り・尾道通り・荒神堂通り）。ほかの物がすべて置かれたあとで、乱数も別にして建てる */
+  _arcadeEast() { this._arcadeRow(EAST_ARCADES, seededRandom('east-arcade'), true); }
+
+  _arcadeRow(roads, r, east = false) {
+    // 天井・柱・門・そろいの看板は、通りごとの見た目（arcade.js の ARCADE_LOOK）で。店先は、シャッターの閉まった店、
     // 吊り看板と縦長の電飾看板、雨どい、のぼり、鉢植え。まとめ描きで、描く回数はわずかにする
-    const r = this.r;
-    const atlas = buildSignAtlas();
-    const retro = buildRetroSignAtlas();
+    const kit = this.arcadeKit ||= { atlas: buildSignAtlas(), retro: buildRetroSignAtlas(), faces: facadeAtlas(), hang: hangingAtlas(), ceil: ceilingTexture(), sky: skylightTexture() };
+    const { atlas, retro, faces, hang } = kit;
     const interior = this.shopAtlas;
     const signs = new QuadBatch(), glassDay = new QuadBatch(), glassNight = new QuadBatch();
     const tin = new QuadBatch(), shutters = new QuadBatch(), retroSigns = new QuadBatch();
     const awnings = [], fronts = [], ribs = [], lamps = [], shades = [], pipes = [], cases = [], pots = [], plants = [], bikes = [], tins = [], sideWin = [], fruits = [];
     const facadeColors = ['#cfc8b8', '#bdb4a2', '#d9d2c2', '#a89f8c', '#8a7a68', '#c4b8a0'];
     const awningColors = ['#a33a2a', '#2f5a7a', '#3a6a4a', '#c8a050', '#7a6a5a', '#5a3a6a'];
-    const roofTb = new TriBatch(), skyTb = new TriBatch();
-    const sheet = [new THREE.Color(0xb7ad98), new THREE.Color(0xa99f8a), new THREE.Color(0xc2b8a2)];
-    const skyC = new THREE.Color(0xf4f6f2);
+    const roofB = new SoftBatch(), skyB = new SoftBatch(), hangs = new QuadBatch(), tactile = new TriBatch(), tubes = [], globes = [], posts = [], lanterns = [], yellow = new THREE.Color(1, 1, 1);
+    const hash = (n) => { const v = Math.sin(n * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
     let signIdx = 0, plateIdx = 0, vertIdx = 0;
-    for (const road of ARCADE_ROADS) {
+    for (const road of roads) {
+      const look = ARCADE_LOOK[road.name], [postColor, postR] = look.post, tag = road.name.charCodeAt(0) + road.name.charCodeAt(1);
       const hw = road.width / 2;
       const s = samplePath(road.pts, 2);
-      const W = hw + 1.2;
-      // 屋根：両わきはトタン（下から見ると、さびの浮いた鉄板）、まん中は明かり取りの半透明パネル
-      for (let i = 0; i < s.length - 1; i++) {
-        const a = s[i], b = s[i + 1];
-        const ya = terrainY(a.x, a.z) + 7, yb = terrainY(b.x, b.z) + 7;
-        const na = { x: -Math.sin(a.angle), z: Math.cos(a.angle) }, nb = { x: -Math.sin(b.angle), z: Math.cos(b.angle) };
-        const P = (q, n, y, t, sd) => [q.x + n.x * W * t * sd, y + 0.9 * (1 - t), q.z + n.z * W * t * sd];
-        const sc = sheet[i % 3];
+      const W = hw + (look.roofOnly ? 0.6 : 1.2), lampAt = [];
+      // 片屋根の通り（駅前）は、店の多いほうへ屋根をよせる
+      const lean = look.roof === 'lean' ? (s.reduce((n, q) => n + (nearAnyRoad(q.x + Math.sin(q.angle) * (hw + 2), q.z - Math.cos(q.angle) * (hw + 2), 0) ? 1 : 0) - (nearAnyRoad(q.x - Math.sin(q.angle) * (hw + 2), q.z + Math.cos(q.angle) * (hw + 2), 0) ? 1 : 0), 0) >= 0 ? 1 : -1) : 0;
+      arcadeRoof({ roof: roofB, sky: skyB, ribs, tubes, cones: shades, globes, lampAt }, look.short ? s.slice(0, -look.short) : s, W, lean ? { ...look, eave: 4.75 } : look, terrainY, lean);
+      for (const [x, y, z] of lampAt) lamps.push({ x, y, z });
+      if (look.center) for (let i = 1; i < s.length - 1; i += 2) {
+        // センター街：そろいの吊り看板が、両わきにずらりと並ぶ
+        const q = s[i], n = [-Math.sin(q.angle), Math.cos(q.angle)], c = Math.cos(q.angle), sn = Math.sin(q.angle), y0 = terrainY(q.x, q.z);
         for (const sd of [-1, 1]) {
-          roofTb.quad(P(a, na, ya, 1, sd), P(b, nb, yb, 1, sd), P(b, nb, yb, 0.5, sd), P(a, na, ya, 0.5, sd), sc, [0, 0, 2, 0, 2, 1.2, 0, 1.2]);
-          skyTb.quad(P(a, na, ya, 0.5, sd), P(b, nb, yb, 0.5, sd), P(b, nb, yb, 0, sd), P(a, na, ya, 0, sd), skyC);
-        }
-        const segLen = Math.hypot(b.x - a.x, b.z - a.z) + 0.05;
-        const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, my = (ya + yb) / 2;
-        // 母屋（屋根の下を通りにそって走る細い鉄骨）
-        for (const t of [-1, -0.5, 0, 0.5, 1]) {
-          ribs.push({ x: mx + na.x * W * t, y: my + 0.9 * (1 - Math.abs(t)) - 0.08, z: mz + na.z * W * t, sx: segLen, sy: 0.08, sz: 0.08, ry: -a.angle, color: '#4a4c50' });
-        }
-        // 4m ごとのトラス：水平の梁と、まん中の束、斜めの材
-        if (i % 2 === 0) {
-          ribs.push({ x: a.x, y: ya - 0.45, z: a.z, sx: 0.1, sy: 0.12, sz: W * 2, ry: -a.angle, color: '#3e4044' });
-          ribs.push({ x: a.x, y: ya + 0.2, z: a.z, sx: 0.08, sy: 1.3, sz: 0.08, ry: -a.angle, color: '#3e4044' });
-          for (const sd of [-1, 1]) {
-            ribs.push({ x: a.x + na.x * W * 0.5 * sd, y: ya + 0.02, z: a.z + na.z * W * 0.5 * sd, sx: 0.07, sy: 0.07, sz: W * 1.04, ry: -a.angle, rx: sd * 0.42, color: '#3e4044' });
-          }
-        }
-        // 吊りランプ（傘つき）。梁から細い吊り棒で
-        if (i % 4 === 1) {
-          lamps.push({ x: a.x, y: ya - 1.5, z: a.z });
-          shades.push({ x: a.x, y: ya - 1.32, z: a.z, sx: 0.5, sy: 0.32, sz: 0.5 });
-          ribs.push({ x: a.x, y: ya - 0.85, z: a.z, sx: 0.03, sy: 0.9, sz: 0.03, color: '#2a2a2c' });
+          const o = (hw - 0.62) * sd, y = y0 + 5.05 + (hash(i * 2 + sd) - 0.5) * 0.24, x = q.x + n[0] * o, z = q.z + n[1] * o, uv = hang.sign(Math.floor(hash(i * 3 + sd * 7) * 16));
+          hangs.addOriented(x + c * 0.085, y, z + sn * 0.085, -n[0], -n[1], 1.06, 0.66, uv);
+          hangs.addOriented(x - c * 0.085, y, z - sn * 0.085, n[0], n[1], 1.06, 0.66, uv);
+          cases.push({ x, y, z, sx: 0.15, sy: 0.54, sz: 0.94, ry: -q.angle, color: '#e6e5de' });
+          for (const e of [-0.3, 0.3]) ribs.push({ x: x + n[0] * e, y: y + 1.55, z: z + n[1] * e, sx: 0.03, sy: 2.5, sz: 0.03, color: '#a9a290' });
         }
       }
+      if (look.tactile) for (let i = 0; i < s.length - 1; i++) {   // 点字ブロック
+        const a0 = s[i], b0 = s[i + 1], L = Math.hypot(b0.x - a0.x, b0.z - a0.z), P = (q, o) => { const x = q.x - Math.sin(q.angle) * o, z = q.z + Math.cos(q.angle) * o; return [x, groundY(x, z) + 0.09, z]; };
+        tactile.quad(P(a0, -0.15), P(a0, 0.15), P(b0, 0.15), P(b0, -0.15), yellow, [0, 0, 1, 0, 1, L / 0.3, 0, L / 0.3]);
+      }
+      if (look.roofOnly) for (const side of [-1, 1]) samplePath(road.pts, 6).forEach((p) => {   // 柱だけ
+        const x = p.x - Math.sin(p.angle) * (hw + 0.2) * side, z = p.z + Math.cos(p.angle) * (hw + 0.2) * side;
+        if (!nearAnyRoad(x, z, 0)) posts.push({ x, y: groundY(x, z) + look.eave / 2, z, sx: postR, sy: look.eave, sz: postR, color: postColor });
+      });
       // 両側の店先（約6.5m ごと）。決まった場所はパン屋とラーメン屋にする
       const specials = (SPECIAL_SHOPS[road.name] || []).map((sp) => ({ ...sp }));
-      for (const side of [-1, 1]) {
+      if (!look.roofOnly) for (const side of [-1, 1]) {
         const shops = samplePath(road.pts, 6.5);
         for (let i = 0; i < shops.length - 1; i++) {
           const p = shops[i];
@@ -3082,7 +3060,7 @@ export class Town {
             return false;
           };
           if (isOpen(p)) continue;
-          const gy = groundY(fx, fz);
+          const gy = groundY(fx, fz), id = tag + i * 2 + (side > 0 ? 1 : 0), end = (e) => isOpen(e < 0 ? shops[i - 1] : i + 1 < shops.length - 1 ? shops[i + 1] : null);
           // 通りを向く面：法線 = -(外向き) → 横ベクトル r = (nz, -nx)·(-1)
           const rx = -nz, rz = nx;
           const warm = 0.85 + r() * 0.15;
@@ -3091,9 +3069,21 @@ export class Town {
           const closed = !sp && r() < 0.38;
           let shown = -1;   // 店の中の絵の種類（看板の屋号もこれに合わせる）。閉まっている店は -1
           const shY = gy + 3.85, shTop = terrainY(p.x, p.z) + 6.95;
-          // 店先の上：さびたトタン張りの壁
-          tin.addOriented(fx - nx * 0.04, (shY + shTop) / 2, fz - nz * 0.04, rx, rz, 6.4, shTop - shY, [0, 0, 6.4 / 1.6, (shTop - shY) / 1.6], [0.85 + r() * 0.15, 0.82 + r() * 0.12, 0.78 + r() * 0.1]);
-          if (closed) {
+          // 店先の上：2階の表がまえ（窓・タイル・看板建築・町家など）
+          const shade = [0.85 + r() * 0.15, 0.82 + r() * 0.12, 0.78 + r() * 0.1].map((v) => 0.4 + v * 0.62), front = east ? 6.86 : 6.4;
+          tin.addOriented(fx - nx * 0.04, (shY + shTop) / 2, fz - nz * 0.04, rx, rz, 6.46, shTop - shY + 0.1, faces.uv(look.face[Math.floor(hash(id * 1.7) * look.face.length)]), shade);
+          // 1階と2階のさかいの帯と、看板のうしろの板
+          cases.push({ x: fx - nx * 0.1, y: gy + 3.9, z: fz - nz * 0.1, sx: 6.46, sy: 0.13, sz: 0.24, ry: -p.angle, color: ['#8c8576', '#b9b2a2', '#6d675c', '#a59a84'][id % 4] });
+          if (!sp) cases.push({ x: fx - nx * 0.015, y: gy + 3.35, z: fz - nz * 0.015, sx: 6.2, sy: 0.96, sz: 0.06, ry: -p.angle, color: ['#efeadd', '#d9cfb8', '#5a2b22', '#2f4438', '#e8e4da', '#34424e', '#c9b48a', '#efeadd'][Math.floor(hash(id * 2.3) * 8)] });
+          const shrine = closed && look.otabisho && !kit.shrine && frac > look.otabisho;
+          if (shrine) {
+            kit.shrine = true;
+            const g = new THREE.Group(); g.position.set(fx - nx * 0.04, gy, fz - nz * 0.04); g.rotation.y = Math.atan2(-nx, -nz);
+            otabisho(this, g); this.group.add(g);
+            this.shrineAt = LANDMARKS.shrine = { x: p.x - nx * 1.9, z: p.z - nz * 1.9, yaw: Math.atan2(-nx, -nz), pitch: 0.1 };   // 地図から飛ぶ場所
+          }
+          if (shrine) r();
+          else if (closed) {
             const tint = [[0.75, 0.78, 0.74], [0.62, 0.68, 0.6], [0.8, 0.8, 0.8], [0.7, 0.74, 0.78]][Math.floor(r() * 4)];
             shutters.addOriented(fx - nx * 0.05, gy + 1.4, fz - nz * 0.05, rx, rz, 5.4, 2.8, [0, 0, 1, 1], tint);
             cases.push({ x: fx - nx * 0.2, y: gy + 2.95, z: fz - nz * 0.2, sx: 5.6, sy: 0.32, sz: 0.36, ry: -p.angle, color: '#7c8078' });
@@ -3176,14 +3166,18 @@ export class Town {
           if (sp) {
             sp.done = true;
             this._specialShop(sp, p, fx, fz, gy, nx, nz, hw);
-          } else {
+          } else if (!shrine) {
             signs.addOriented(fx - nx * 0.06, gy + 3.35, fz - nz * 0.06, rx, rz, 3.3, 0.82, atlas.of(shown, signIdx++));
           }
           const h = 5.5 + r() * 5;
-          fronts.push({ x: fx + nx * 4, y: gy + h / 2 - 1, z: fz + nz * 4, sx: 6.3, sy: h + 2, sz: 8, ry: -p.angle, color: facadeColors[Math.floor(r() * facadeColors.length)] });
+          // 東の通りは、うしろにある家までのすきまを埋めるだけの奥行きにする
+          let deep = 8;
+          if (east) { for (deep = 1.2; deep < 8 && !inBuilding(fx + nx * deep, fz + nz * deep); deep += 0.4); addSolid(fx + nx * deep / 2, fz + nz * deep / 2, 6.4, deep, -p.angle); }
+          const hb = east && deep < 7.9 ? Math.min(h, 6.9) : h;
+          fronts.push({ x: fx + nx * deep / 2, y: gy + hb / 2 - 1, z: fz + nz * deep / 2, sx: east ? 6.44 : 6.3, sy: hb + 2, sz: deep, ry: -p.angle, color: facadeColors[Math.floor(r() * facadeColors.length)] });
           // となりが横道や路地のときは、建物の横の壁が見える。窓・腰のトタン・雨どい・メーターをつける
           for (const e of [-1, 1]) {
-            if (!isOpen(e < 0 ? shops[i - 1] : i + 1 < shops.length - 1 ? shops[i + 1] : null)) continue;
+            if (!end(e) || deep < 7.9) continue;
             const at = (d, o) => [fx + nx * d + ca * e * (3.15 + o), fz + nz * d + sa * e * (3.15 + o)];
             const ry2 = Math.atan2(ca * e, sa * e), wallTop = gy + h;
             for (const d of [2.1, 5.6]) for (let y = gy + (d < 3 ? 4.6 : 1.7); y < wallTop - 0.9; y += 2.9) {
@@ -3226,22 +3220,26 @@ export class Town {
           const roll = r();
           if (roll < 0.42) {
             const w = Math.min(2.3, hw * 0.75), hgt = w * 0.25;
-            const cx = fx - nx * (0.25 + w / 2), cz = fz - nz * (0.25 + w / 2), cy = gy + 4.35 + r() * 0.8;
+            const cx = fx - nx * (0.25 + w / 2), cz = fz - nz * (0.25 + w / 2), lift = r() * 0.8, cy = lean ? gy + 3.7 + lift * 0.2 : gy + 4.35 + lift;
             const t = (r() - 0.5) * 3;
             const uv = retro.plate(shown, plateIdx++);
+            if (!look.center && sp?.style !== 'bath') {   // センター街は、そろいの看板だけ
             retroSigns.addOriented(cx + ca * (t + side * 0.03), cy, cz + sa * (t + side * 0.03), -nx, -nz, w, hgt, uv);
             retroSigns.addOriented(cx + ca * (t - side * 0.03), cy, cz + sa * (t - side * 0.03), nx, nz, w, hgt, uv);
             cases.push({ x: cx + ca * t, y: cy, z: cz + sa * t, sx: 0.05, sy: hgt + 0.04, sz: w + 0.04, ry: -p.angle, color: '#5a554c' });
             ribs.push({ x: cx + ca * t, y: cy + hgt / 2 + 0.06, z: cz + sa * t, sx: 0.04, sy: 0.04, sz: w + 0.25, ry: -p.angle, color: '#2a2a2c' });
+            }
           } else if (roll < 0.7) {
             // 縦長の電飾看板（箱の両面に文字）
-            const hgt = 2.2 + r() * 0.6, w = 0.42;
+            const hgt = (2.2 + r() * 0.6) * (lean ? 0.52 : 1), w = lean ? 0.3 : 0.42;
             const cx = fx - nx * 0.48, cz = fz - nz * 0.48, cy = gy + 3.15 + hgt / 2;
             const t = (r() - 0.5) * 3.6;
             const uv = retro.vertical(shown, vertIdx++);
+            if (!shrine) {
             retroSigns.addOriented(cx + ca * (t + side * 0.11), cy, cz + sa * (t + side * 0.11), -nx, -nz, w, hgt, uv);
             retroSigns.addOriented(cx + ca * (t - side * 0.11), cy, cz + sa * (t - side * 0.11), nx, nz, w, hgt, uv);
             cases.push({ x: cx + ca * t, y: cy, z: cz + sa * t, sx: 0.2, sy: hgt + 0.08, sz: w + 0.06, ry: -p.angle, color: '#8a8478' });
+            }
           } else if (roll < 0.82) {
             // のぼり旗（竿と、縦長の布）
             const t = (r() - 0.5) * 4;
@@ -3251,18 +3249,38 @@ export class Town {
             retroSigns.addOriented(bx - nx * 0.28 + ca * side * 0.02, gy + 1.75, bz - nz * 0.28 + sa * side * 0.02, -nx, -nz, 0.5, 2.0, uv, [1, 0.92, 0.92]);
             retroSigns.addOriented(bx - nx * 0.28 - ca * side * 0.02, gy + 1.75, bz - nz * 0.28 - sa * side * 0.02, nx, nz, 0.5, 2.0, uv, [1, 0.92, 0.92]);
           }
-          // 店と店のさかい：雨どい（青みがかった灰色）や、根もとを赤く塗った柱
-          if (r() < 0.55) {
-            const ex = fx - nx * 0.16 + ca * 3.2, ez = fz - nz * 0.16 + sa * 3.2;
-            const post = r() < 0.4;
-            const top = shTop - gy;
-            pipes.push({ x: ex, y: gy + top / 2, z: ez, sx: post ? 1.6 : 0.9, sy: top, sz: post ? 1.6 : 0.9, color: post ? '#d6d0bc' : '#8e9db0' });
-            if (post || r() < 0.4) pipes.push({ x: ex, y: gy + 0.3, z: ez, sx: post ? 1.9 : 1.1, sy: 0.6, sz: post ? 1.9 : 1.1, color: '#a8322a' });
+          // 店と店のさかい：雨どいと、アーケードの柱（色は通りごと）。柱には、通りごとの旗や街灯がつく
+          let pipe = null;
+          if (r() < 0.55) { const post = r() < 0.4; pipe = { meter: !post && r() < 0.4 }; }
+          for (const e of end(-1) ? [-1, 1] : [1]) {
+            const ex = fx - nx * 0.2 + ca * 3.22 * e, ez = fz - nz * 0.2 + sa * 3.22 * e, top = (lean ? 4.75 : 7) + terrainY(p.x, p.z) - gy;
+            posts.push({ x: ex, y: gy + top / 2, z: ez, sx: postR, sy: top, sz: postR, color: postColor });
+            posts.push({ x: ex, y: gy + 0.12, z: ez, sx: postR * 1.5, sy: 0.24, sz: postR * 1.5, color: '#8f8b82' });
+            if (e < 0) continue;
+            if (pipe) pipes.push({ x: ex + nx * 0.14 + ca * 0.16, y: gy + top / 2, z: ez + nz * 0.14 + sa * 0.16, sx: 0.8, sy: top, sz: 0.8, color: '#8e9db0' });
+            if (pipe?.meter) cases.push({ x: ex + nx * 0.02 + ca * 0.2, y: gy + 1.65, z: ez + nz * 0.02 + sa * 0.2, sx: 0.24, sy: 0.4, sz: 0.16, ry: -p.angle, color: '#c9cbc6' });   // メーターの箱
+            const flag = (k, w, hh, y, out) => {
+              const x = ex - nx * (out + w / 2), z = ez - nz * (out + w / 2), uv = hang.flag(k), t = side * 0.015;
+              hangs.addOriented(x + ca * t, y, z + sa * t, -nx, -nz, w, hh, uv); hangs.addOriented(x - ca * t, y, z - sa * t, nx, nz, w, hh, uv);
+              ribs.push({ x: ex - nx * (out + w) / 2, y: y + hh / 2, z: ez - nz * (out + w) / 2, sx: 0.03, sy: 0.03, sz: out + w, ry: -p.angle, color: '#4a4a48' });
+            };
+            if (look.decor === 'enomachi' && id % 2) flag(0, 0.5, 1.5, gy + 4.5, 0.1);
+            if (look.decor === 'pennant' && id % 3 === 0) flag(3, 0.56, 1.68, gy + 4.5, 0.12);
+            if (look.decor === 'onomichi') {
+              if (Math.floor(id / 2) % 2) flag(1 + (Math.floor(id / 4) % 2), 0.56, 1.6, gy + 4.7, 0.12);
+              else {   // 黒い街灯
+                const x = ex - nx * 0.55, z = ez - nz * 0.55;
+                ribs.push({ x: ex - nx * 0.27, y: gy + 4.75, z: ez - nz * 0.27, sx: 0.05, sy: 0.06, sz: 0.6, ry: -p.angle, color: '#1d1f21' });
+                for (const [y, sx, sy] of [[4.62, 0.05, 0.24], [4.47, 0.3, 0.05], [4.42, 0.38, 0.05], [3.88, 0.24, 0.05], [3.82, 0.1, 0.1]]) cases.push({ x, y: gy + y, z, sx, sy, sz: sx, ry: -p.angle, color: '#1d1f21' });
+                for (const [u, v] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) cases.push({ x: x + ca * u * 0.12 + nx * v * 0.12, y: gy + 4.15, z: z + sa * u * 0.12 + nz * v * 0.12, sx: 0.025, sy: 0.52, sz: 0.025, ry: -p.angle, color: '#1d1f21' });
+                lanterns.push({ x, y: gy + 4.15, z, sx: 0.2, sy: 0.46, sz: 0.2, ry: -p.angle });
+              }
+            }
           }
         }
       }
       // 通りの名前の吊り看板（両端）
-      if (road.name) {
+      if (road.name && !look.roofOnly) {
         for (const f of [0.02, 0.98]) {
           const q = samplePath(road.pts, 1);
           const p = q[Math.floor(f * (q.length - 1))];
@@ -3283,36 +3301,43 @@ export class Town {
             signG.add(plate);
             this.group.add(signG);
             const px2 = p.x - nx2 * (hw - 0.3), pz2 = p.z - nz2 * (hw - 0.3), py2 = groundY(px2, pz2);
-            const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.4, 0.32), [lam(0x9a958a), lam(0x9a958a), lam(0x9a958a), lam(0x9a958a), litMaterial({ map: labelTexture(road.name + '通り', { w: 128, h: 512, size: Math.min(80, 420 / (road.name.length + 2)), bg: '#9a958a', fg: '#2a2622', vertical: true }) }), lam(0x9a958a)]);
+            const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.4, 0.32), [lam(0x9a958a), lam(0x9a958a), lam(0x9a958a), lam(0x9a958a), litMaterial({ map: labelTexture(look.label || road.name, { w: 128, h: 512, size: Math.min(80, 420 / (look.label || road.name).length), bg: '#9a958a', fg: '#2a2622', vertical: true }) }), lam(0x9a958a)]);
             pillar.position.set(px2, py2 + 0.7, pz2);
             pillar.rotation.y = face;
             this.group.add(pillar);
           }
-          const tex = labelTexture(road.name, { w: 1024, h: 160, size: 96, bg: '#2a2622', fg: '#f3e6c8' });
-          for (const flip of [0, Math.PI]) {
-            const m = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 0.8), new THREE.MeshBasicMaterial({ map: tex }));
-            m.position.set(p.x, terrainY(p.x, p.z) + 6, p.z);
-            m.rotation.y = -p.angle + Math.PI / 2 + flip;
-            m.translateZ(0.02);
-            this.group.add(m);
+          // 入口の門（ないところは、小さな吊り看板）。門は、通りの外から読める向き
+          const gate = look.gate[f < 0.5 ? 0 : 1], gyA = terrainY(p.x, p.z), outward = f < 0.5 ? -1 : 1;
+          const e0 = q[f < 0.5 ? 0 : q.length - 1];
+          if (gate) arcadeGate(this, gate, e0.x + Math.cos(e0.angle) * outward * 0.15, terrainY(e0.x, e0.z), e0.z + Math.sin(e0.angle) * outward * 0.15, Math.atan2(Math.cos(p.angle) * outward, Math.sin(p.angle) * outward));
+          else if (!lean && f < 0.5) {
+            const tex = labelTexture(look.label || road.name, { w: 1024, h: 160, size: 96, bg: '#2a2622', fg: '#f3e6c8' });
+            for (const flip of [0, Math.PI]) {
+              const m = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.56), new THREE.MeshBasicMaterial({ map: tex }));
+              m.position.set(p.x, gyA + 6.1, p.z);
+              m.rotation.y = -p.angle + Math.PI / 2 + flip;
+              m.translateZ(0.02);
+              this.group.add(m);
+            }
           }
+          if (look.board && f < 0.5) { const e = q[Math.min(q.length - 1, 9)]; templeBoard(this, e.x, terrainY(e.x, e.z) + 5.7, e.z, -e.angle + Math.PI / 2); }
         }
       }
     }
-    const tinTex = arcadeTinTexture(), shutterTex = this.shutterTex;
-    const roof = new THREE.Mesh(roofTb.build(), skin('tin', { color: 0xffffff, vertexColors: true, map: tinTex, side: THREE.DoubleSide }));
+    const shutterTex = this.shutterTex;
+    const roof = new THREE.Mesh(roofB.build(), kit.ceilMat ||= lam(0xffffff, { vertexColors: true, map: kit.ceil, side: THREE.DoubleSide }));
     roof.castShadow = roof.receiveShadow = true;
     this.group.add(roof);
     // 明かり取り：昼は空の光でほんのり白く光る
-    this.skylightMat = litMaterial({ vertexColors: true, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false, emissive: 0xfffaf0, emissiveIntensity: 0.5 });
+    this.skylightMat ||= litMaterial({ vertexColors: true, map: kit.sky, emissiveMap: kit.sky, transparent: true, opacity: 0.86, side: THREE.DoubleSide, depthWrite: false, emissive: 0xfffaf0, emissiveIntensity: 0.5 });
     // 上から（坂の上や空き家の窓から）見ると、光らない灰色の波板に見える
     this.skylightMat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vSkyWY;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvSkyWY = (modelMatrix * vec4(transformed, 1.0)).y;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSkyWY;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nfloat skyAbove = step(vSkyWY, cameraPosition.y);\ntotalEmissiveRadiance *= 1.0 - skyAbove;\ndiffuseColor.rgb *= mix(vec3(1.0), vec3(0.62, 0.66, 0.68), skyAbove);\ndiffuseColor.a = mix(diffuseColor.a, 0.95, skyAbove);');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nfloat skyAbove = step(vSkyWY, cameraPosition.y);\ntotalEmissiveRadiance *= (1.0 - skyAbove) * vColor.rgb;\ndiffuseColor.rgb *= mix(vec3(1.0), vec3(0.62, 0.66, 0.68), skyAbove);\ndiffuseColor.a = mix(diffuseColor.a, 0.95, skyAbove);');
     };
-    this.group.add(new THREE.Mesh(skyTb.build(), this.skylightMat));
+    this.group.add(new THREE.Mesh(skyB.build(), this.skylightMat));
     this.group.add(instancedBoxes(ribs, lam(0xffffff), { receive: false }));
     this.group.add(instancedBoxes(fronts, boxWallMaterial(this.wallTex)));
     if (sideWin.length) this.group.add(instancedBoxes(sideWin, windowMaterial(), { cast: false, geo: new THREE.PlaneGeometry(1, 1) }));
@@ -3324,7 +3349,14 @@ export class Town {
     this.group.add(instancedBoxes(pipes, lam(0xffffff), { receive: false, geo: new THREE.CylinderGeometry(0.07, 0.07, 1, 8) }));
     this.group.add(instancedBoxes(pots, lam(0xffffff), { geo: new THREE.CylinderGeometry(0.5, 0.38, 1, 10) }));
     this.group.add(this._leafy(plants, 'ball', { detail: 90 }));
-    this.group.add(new THREE.Mesh(tin.build(), skin('tin', { color: 0xffffff, vertexColors: true, map: tinTex })));
+    this.group.add(new THREE.Mesh(tin.build(), kit.faceMat ||= lam(0xffffff, { vertexColors: true, map: faces.tex })));
+    this.group.add(instancedBoxes(posts, litMaterial({ color: 0xffffff, plain: true, roughness: 0.6 }), { geo: new THREE.CylinderGeometry(0.07, 0.07, 1, 12) }));
+    if (hangs.pos.length) {
+      this.hangMat ||= litMaterial({ map: hang.tex, vertexColors: true, alphaTest: 0.5, emissive: 0xffffff, emissiveMap: hang.tex, emissiveIntensity: 0.2 });
+      this.specialSignMats.push(this.hangMat);
+      this.group.add(new THREE.Mesh(hangs.build(), this.hangMat));
+    }
+    if (tactile.pos.length) { const m = new THREE.Mesh(tactile.build(), lam(0xffffff, { map: tactileTexture(), polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })); m.receiveShadow = true; this.group.add(m); }
     this.group.add(new THREE.Mesh(shutters.build(), lam(0xffffff, { vertexColors: true, map: shutterTex })));
     // 店の中は電灯で明るいので、日陰のアーケードでも少し光って見える
     this.group.add(new THREE.Mesh(glassDay.build(), shopGlass(lam(0xffffff, { vertexColors: true, map: interior.tex, emissive: 0xffffff, emissiveIntensity: 0.22 }), interior)));
@@ -3332,16 +3364,21 @@ export class Town {
     const nightMat = shopGlass(new THREE.MeshBasicMaterial({ vertexColors: true, map: interior.tex, transparent: true, opacity: 0, depthWrite: false }), interior);
     this.group.add(new THREE.Mesh(glassNight.build(), nightMat));
     this.nightMats.push({ mat: nightMat, max: 0.95 });
-    this.signMat = litMaterial({ map: atlas.tex, emissive: 0xffffff, emissiveMap: atlas.tex, emissiveIntensity: 0.15 });
+    this.signMat ||= litMaterial({ map: atlas.tex, emissive: 0xffffff, emissiveMap: atlas.tex, emissiveIntensity: 0.15 });
     this.group.add(new THREE.Mesh(signs.build(), this.signMat));
     // 吊り看板・電飾看板：夜は内側から灯る
-    const retroMat = litMaterial({ map: retro.tex, vertexColors: true, emissive: 0xffffff, emissiveMap: retro.tex, emissiveIntensity: 0.2 });
+    const retroMat = kit.retroMat ||= litMaterial({ map: retro.tex, vertexColors: true, emissive: 0xffffff, emissiveMap: retro.tex, emissiveIntensity: 0.2 });
     this.specialSignMats.push(retroMat);
     this.group.add(new THREE.Mesh(retroSigns.build(), retroMat));
-    this.arcadeLampMat = new THREE.MeshBasicMaterial({ color: 0xffcf98 });
-    this.group.add(instancedBoxes(lamps.map((l) => ({ ...l, sx: 0.32, sy: 0.32, sz: 0.32 })), this.arcadeLampMat, { cast: false, receive: false, geo: new THREE.SphereGeometry(0.5, 10, 8) }));
-    this.group.add(instancedBoxes(shades, lam(0xe8e4dc, { side: THREE.DoubleSide }), { cast: false, receive: false, geo: new THREE.CylinderGeometry(0.12, 0.5, 1, 12, 1, true) }));
-    lamps.forEach((l, i) => { if (i % 2 === 0) this.lampPositions.push([l.x, l.y - 0.2, l.z]); });
+    this.arcadeLampMat ||= new THREE.MeshBasicMaterial({ color: 0xffcf98 });
+    const glow = { cast: false, receive: false };
+    if (shades.length) {   // 天窓から下がる、白い笠の灯り
+      this.group.add(instancedBoxes(shades.map((l) => ({ ...l, y: l.y - 0.12, sx: 0.2, sy: 0.2, sz: 0.2 })), this.arcadeLampMat, { ...glow, geo: new THREE.SphereGeometry(0.5, 10, 8) }));
+      this.group.add(instancedBoxes(shades.map((l) => ({ ...l, sx: 0.42, sy: 0.38, sz: 0.42 })), lam(0xf0eee6, { side: THREE.DoubleSide }), { ...glow, geo: new THREE.CylinderGeometry(0.16, 0.5, 1, 14, 1, true) }));
+    }
+    if (globes.length) this.group.add(instancedBoxes(globes, this.arcadeLampMat, { ...glow, geo: new THREE.SphereGeometry(0.5, 14, 10) }));
+    if (tubes.length + lanterns.length) this.group.add(instancedBoxes([...tubes, ...lanterns], this.arcadeLampMat, glow));
+    if (!east) lamps.forEach((l, i) => { if (i % 2 === 0) this.lampPositions.push([l.x, l.y - 0.2, l.z]); });
   }
 
   /** パン屋・ラーメン屋の店構え（看板・のれん・ショーケース）と、立ち寄れる場所 */
@@ -3378,34 +3415,9 @@ export class Town {
         g.add(lan);
       }
     } else if (cafe && sp.style === 'bath') {
-      // 大和湯：むかしの銭湯の正面。下は豆タイル、入口の上に唐破風（そりあがった屋根）、紺ののれん「ゆ」
-      sign.position.y = 4.25;   // 屋号は唐破風の上に
-      const tile = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.1, 0.12), lam(0x6a8a8a));
-      tile.position.set(0, 0.55, 0.08);
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.9, 0.1), lam(0xe8e0cc));
-      wall.position.set(0, 2.05, 0.06);
-      g.add(tile, wall);
-      for (const x of [-2.75, 2.75]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3, 0.2), lam(0x4a3324)); post.position.set(x, 1.5, 0.2); g.add(post); }
-      const door = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.1), litMaterial({ color: 0x5a4030, emissive: 0xffb060, emissiveIntensity: 0.3 }));
-      door.position.set(0, 1.05, 0.15);
-      this.specialSignMats.push(door.material);
-      g.add(door);
-      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.85), litMaterial({ map: labelTexture('ゆ', { w: 256, h: 96, size: 80, bg: '#24406a', fg: '#f6f2ea' }), side: THREE.DoubleSide }));
-      noren.position.set(0, 1.75, 0.3);
-      g.add(noren);
-      // 唐破風：前へ張り出した、まんなかが盛りあがる屋根（瓦は銀ねず）
-      const roofM = lam(0x4e545c);
-      const arch = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 1.4, 16, 1, true, -Math.PI / 2, Math.PI), litMaterial({ color: 0x4e545c, side: THREE.DoubleSide }));
-      arch.rotation.x = -Math.PI / 2;
-      arch.scale.set(1, 1, 0.42);   // 低くそらせる
-      arch.position.set(0, 2.95, 0.6);
-      g.add(arch);
-      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.25, 1.4), roofM);
-      ridge.position.set(0, 3.72, 0.6);
-      g.add(ridge);
-      const gable = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.25, 1.4), lam(0x5a3e2c));
-      gable.position.set(0, 2.85, 0.6);
-      g.add(gable);
+      g.remove(sign);
+      bathFront(this, g);
+      LANDMARKS.bath = { x: p.x - nx * 2.1, z: p.z - nz * 2.1, yaw: Math.atan2(-nx, -nz), pitch: 0.24 };
     } else if (cafe) {
       // 喫茶店：濃い木の扉と、あたたかい灯りの窓
       const door = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.2, 0.1), lam(0x4a2e1e));
@@ -8112,6 +8124,7 @@ export class Town {
         if (i === 0) return;
         const x = p.x - Math.sin(p.angle) * (road.width / 2 + 0.3), z = p.z + Math.cos(p.angle) * (road.width / 2 + 0.3);
         if (nearAnyRoad(x, z, -0.15)) return;   // ほかの道のまん中には立てない
+        if (eastArcade(nearestRoad(p.x, p.z))) return;   // 東のアーケードの下は、屋根の灯りがある
         const y = groundY(x, z);
         if (this.inStationArea?.(x, z)) {
           // 駅前は、うすい青緑の柱に白い灯具がふたつの街灯
@@ -8133,6 +8146,8 @@ export class Town {
         this.lampPositions.push([x + ax, y + 3.3, z + az]);
       });
     }
+    // 東のアーケードの、天窓から下がる灯り（_arcadeEast の灯具と同じところ）
+    for (const e of EAST_ARCADES) if (ARCADE_LOOK[e.name].lamp === 'cone') samplePath(e.pts, 2).forEach((p, i, a) => { if (i % 8 === 1 && i < a.length - 1) this.lampPositions.push([p.x, terrainY(p.x, p.z) + (ARCADE_LOOK[e.name].eave ?? 7) + 0.45, p.z]); });
     // 海ぞいの岸壁と、向島の岸にも、オレンジの灯りの列（町の夜景の、水ぎわの灯り）
     const shore = [];
     for (const line of COAST) {
