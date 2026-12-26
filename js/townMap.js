@@ -424,6 +424,27 @@ export const ALLEYS = [];
 })();
 
 /** 道の線に沿って一定間隔で点を取る */
+/**
+ * 東のアーケード（航空写真で屋根を確かめた範囲）：絵のまち通り（中央街）、大通りを渡った先の尾道通り、枝分かれする荒神堂通り。
+ * 道そのものは変えず、屋根と店だけを足す
+ */
+export const EAST_ARCADES = [['中央街', '絵のまち通り', -194, 43], ['尾道通り', '尾道通り', 58, 126], ['荒神堂通り', '荒神堂通り', -177, -131]].map(([road, name, z0, z1]) => {
+  const rd = ROADS.find((r) => r.name === road);
+  // 道の折れ線を、z0〜z1 のところで切りとる
+  const pts = [], cut = (p, q, z) => [p[0] + (q[0] - p[0]) * (z - p[1]) / (q[1] - p[1]), z];
+  (rd?.pts || []).forEach((q, i, a) => {
+    const p = a[i - 1];
+    if (p) for (const z of p[1] < q[1] ? [z0, z1] : [z1, z0]) if ((p[1] - z) * (q[1] - z) < 0) pts.push(cut(p, q, z));
+    if (q[1] >= z0 && q[1] <= z1) pts.push(q);
+  });
+  return { name, width: rd?.width, pts, id: name };
+}).filter((r) => r.pts.length > 1);
+/** 東のアーケードの下なら、その通りの名前（n は nearestRoad の結果） */
+export function eastArcade(n) {
+  if (n.road.name === '荒神堂通り') return n.pz > -177 && n.pz < -131 ? '荒神堂通り' : null;
+  if (n.road.name === '尾道通り') return n.pz > 57 && n.pz < 127 ? '尾道通り' : null;
+  return n.road.name === '中央街' && n.pz > -195 && n.pz < 44 ? '絵のまち通り' : null;
+}
 export function samplePath(pts, step) {
   const out = [];
   for (let i = 0; i < pts.length - 1; i++) {
@@ -1163,6 +1184,7 @@ export function placeName(x, z) {
   }
   const n = nearestRoad(x, z);
   if (n.road.covered) return `本通り商店街　${n.road.name}`;
+  if (n.inside < 1 && eastArcade(n)) return `本通り商店街　${eastArcade(n)}`;
   if (FERRY_PIERS.some((p) => Math.hypot(p.x - x, p.z - z) < 25)) return '渡船のりば';
   if (CROSSINGS.some((c) => Math.hypot(c.x - x, c.z - z) < 8)) return '踏切';
   let label = n.road.name;
@@ -1184,7 +1206,7 @@ export function surfaceAt(x, z) {
 export function zoneWeights(x, z) {
   const sea = Math.max(0, Math.min(1, 1 - distToCoast(x, z) / 60));
   const n = nearestRoad(x, z);
-  const arcade = n.road.covered && n.inside < 1 ? 1 : 0;
+  const arcade = n.inside < 1 && (n.road.covered || eastArcade(n)) ? 1 : 0;
   const slope = Math.max(0, Math.min(1, (terrainY(x, z) - SEA_Y - 8) / 12));
   return { sea, arcade, slope };
 }

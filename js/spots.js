@@ -86,6 +86,12 @@ export function spots(lampPositions = []) {
   }
   { const g = TEMPLE_GATES.get('住吉神社'); if (g) add('temple', viewSpot('住吉神社', g.x, g.z, 9, 0.5, g)); }
   view('temple', '吉備津彦神社', '吉備津彦神社', 13, 4);
+  // 商店街：東のアーケードの2つの通りと、大和湯・御旅所の正面
+  add('town', streetSpot('駅前商店街', 418, -500, [371, -453]));
+  add('town', streetSpot('絵のまち通り', -150, -173, [-244, -58]));
+  add('town', streetSpot('尾道通り', -324, 60, [-408, 122]));
+  if (LANDMARKS.bath) add('sight', { id: '大和湯', name: '大和湯', ...LANDMARKS.bath });
+  if (LANDMARKS.shrine) add('temple', { id: '一宮神社 御旅所', name: '一宮神社 御旅所', ...LANDMARKS.shrine });
   add('town', streetSpot('窓の下の坂道', 60, -90));
   add('town', streetSpot('北の坂の家並み', -144, 297));
   add('town', streetSpot('東の町（浄土寺のふもと）', -850, 83));
