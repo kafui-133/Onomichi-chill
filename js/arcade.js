@@ -369,7 +369,7 @@ export function bathFront(town, g) {
   for (const [x, c] of [[-0.78, '女'], [0.78, '男']]) {
     part(g, pale, 1.0, 2.1, 0.07, x, 1.05, 0.17);
     for (const q of [-0.23, 0.23]) { part(g, glass, 0.36, 0.62, 0.02, x + q, 1.42, 0.21); part(g, blue, 0.16, 0.7, 0.02, x + q - 0.1, 0.5, 0.21); part(g, blue, 0.16, 0.7, 0.02, x + q + 0.1, 0.5, 0.21); }
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.3), litMaterial({ map: labelTexture(c, { w: 192, h: 64, size: 56, bg: '#4a4038', fg: '#c8302a' }) })); m.position.set(x, 1.92, 0.215); g.add(m);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.28), litMaterial({ map: labelTexture(c, { w: 192, h: 60, size: 48, bg: '#4a4038', fg: '#c8302a' }) })); m.position.set(x, 1.885, 0.272); g.add(m); part(g, dark, 0.9, 0.28, 0.07, x, 1.885, 0.235);
     win(x, 2.37, 0.96, 0.44, 5, 2);
   }
   part(g, lam(0x8e7656), 0.5, 2.1, 0.06, 0, 1.05, 0.16);
