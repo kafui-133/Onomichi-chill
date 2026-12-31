@@ -18,6 +18,7 @@ export class LookControls {
     this.velPitch = 0;
     this.enabled = true;
     this.lastInput = performance.now();
+    this.lastLook = -1e9;   // 最後に、手で見回したとき
     this.dragging = false;
     this.petting = false;
     this.pointer = new THREE.Vector2();
@@ -108,6 +109,7 @@ export class LookControls {
       if (!this.enabled) return;
       // マウスの動きで、そのまま首を振る（慣性なし）
       this.touch();
+      this.lastLook = this.lastInput;
       const k = 0.00022 * this.sensitivity * (this.fov / 55);
       this.targetYaw -= e.movementX * k;
       this.targetPitch = clamp(this.targetPitch - e.movementY * k, -1.0, 0.55);
@@ -122,6 +124,7 @@ export class LookControls {
     if (!this.enabled) return;
     if (this.dragging) {
       this.touch();
+      this.lastLook = this.lastInput;
       const dx = e.clientX - this.last.x, dy = e.clientY - this.last.y;
       this.last = { x: e.clientX, y: e.clientY };
       const k = 0.0032 * (this.fov / 55);

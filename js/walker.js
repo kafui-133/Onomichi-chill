@@ -19,6 +19,8 @@ export class Walker {
     this.paused = false;
     this.keys = new Set();
     this.touchForward = false;
+    this.auto = null;     // おまかせ散策の進む向き { x, z }（長さ1以下）。手で歩いているあいだは使わない
+    this.manual = false;  // いま、キーやボタンで歩いているか
     this.seat = null;
     this.crouching = false;
     this.stepDist = 0;
@@ -115,12 +117,12 @@ export class Walker {
   }
 
   /** (x, z) へ進めるか。進めるなら、そこでの上の階の高さ（地面なら null）を返す */
-  _step(x, z) {
-    if (this.upper != null) {
-      const u = upperAt(x, z, this.upper);
-      if (u && Math.abs(u.y - this.upper) < 0.6) return { upper: u.y };
+  _step(x, z, upper = this.upper) {
+    if (upper != null) {
+      const u = upperAt(x, z, upper);
+      if (u && Math.abs(u.y - upper) < 0.6) return { upper: u.y };
       // 階段を降りきったところから、地面へ
-      if (this.upper - surfaceY(x, z) < 0.3 && walkable(x, z)) return { upper: null };
+      if (upper - surfaceY(x, z) < 0.3 && walkable(x, z)) return { upper: null };
       return null;   // 手すりの外へは出ない
     }
     const g = surfaceY(x, z);
@@ -153,7 +155,9 @@ export class Walker {
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
     let tx = fx * f + rx * s, tz = fz * f + rz * s;
     const len = Math.hypot(tx, tz);
+    this.manual = len > 0;
     if (len > 0) { tx /= len; tz /= len; }
+    else if (this.auto && !this.paused && !this.crouching) { tx = this.auto.x; tz = this.auto.z; }
     this.vx = damp(this.vx, tx * SPEED, 6, dt);
     this.vz = damp(this.vz, tz * SPEED, 6, dt);
 

@@ -142,6 +142,10 @@ body.walking #btn-out { display: none; }
 #ui .ui-walk button[hidden] { display: none; }
 #ui .ui-walk .walk { touch-action: none; }
 #ui .ui-walk .walk.held { background: var(--glass-hover); border-color: rgba(244, 239, 230, 0.75); }
+/* おまかせ散策：入れているあいだは、操作していないとうっすらと */
+#ui .ui-walk .stroll { height: 34px; padding: 0 16px; font-size: 12px; letter-spacing: 0.18em; }
+#ui .ui-walk .stroll[aria-pressed="true"] { background: var(--glass-hover); border-color: rgba(244, 239, 230, 0.6); }
+body.idle.strolling #ui .ui-walk button { opacity: 0.4; }
 /* 歩いている最中は消えないように */
 body.idle #ui .ui-walk { opacity: 1; }
 body.idle #ui .ui-walk button { pointer-events: auto; }
@@ -366,7 +370,7 @@ body.walking #toast { bottom: auto; top: 18%; }
 }
 #debug.hidden { display: none; }
 
-@media (max-width: 720px) {
+@media (max-width: 1120px) {
   .ui-walk { bottom: 70px; }
 }
 
@@ -381,6 +385,7 @@ body.walking #toast { bottom: auto; top: 18%; }
 @media (pointer: coarse) {
   #ui button { width: 44px; height: 44px; }
   #ui .ui-walk button { height: 46px; }
+  #ui .ui-walk .stroll { height: 44px; padding: 0 20px; font-size: 13px; }
   #ui .ui-walk .walk { height: 58px; padding: 0 34px; font-size: 16px; }
 }
 

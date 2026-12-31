@@ -12,6 +12,8 @@ import { developFilm } from './photo.js';
 import { Town } from './town.js';
 import { Food } from './food.js';
 import { Walker } from './walker.js';
+import { Stroll } from './stroll.js';
+import { spots } from './spots.js';
 import { MapView } from './mapView.js';
 import { Zukan } from './zukan.js';
 import { Diary } from './diary.js';
@@ -254,6 +256,7 @@ function setNear(n) {
 }
 
 function enterRoom() {
+  setStroll(false);
   mode = 'room';
   setNear(0.03);
   document.body.classList.remove('walking');
@@ -432,6 +435,30 @@ const walkBtn = $('btn-walk');
 const holdWalk = (on) => { walker.touchForward = on; walkBtn.classList.toggle('held', on); };
 walkBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); walkBtn.setPointerCapture?.(e.pointerId); holdWalk(true); });
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => walkBtn.addEventListener(ev, () => holdWalk(false)));
+// おまかせ散策：ひとりでに町を歩き回る（ボタンか R で入り切り）
+const stroll = new Stroll({ walker, controls, crossings: () => town.crossings, spots: () => spots(town.lampPositions),
+  onStop: (why) => { setStroll(false); toast(why === 'upper' ? 'ここからは、道へ歩いて下りられません。下におりてから、もう一度どうぞ' : '道が見つからず、散策をやめました。少し歩いてから、もう一度どうぞ', 4200); } });
+const strollBtn = $('btn-stroll');
+let wakeLock = null;
+/** 歩いているあいだ、スマホの画面が消えないようにする（できない環境では、そのまま） */
+async function keepAwake() {
+  if (!stroll.on) { const l = wakeLock; wakeLock = null; l?.release().catch(() => {}); return; }
+  if (wakeLock && !wakeLock.released) return;
+  try { const l = await navigator.wakeLock?.request('screen'); if (stroll.on) wakeLock = l ?? null; else l?.release(); } catch { /* 省電力などで断られたら、そのまま */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && stroll.on) keepAwake(); });
+function setStroll(on) {
+  if (on === stroll.on && strollBtn.getAttribute('aria-pressed') === String(on)) return;
+  if (on) stroll.start(); else stroll.stop();
+  strollBtn.setAttribute('aria-pressed', String(on));
+  strollBtn.textContent = on ? '散策をとめる' : 'おまかせ散策';
+  document.body.classList.toggle('strolling', on);
+  labelTimer = 0;
+  keepAwake();
+}
+strollBtn.addEventListener('click', () => { setStroll(!stroll.on); toast(stroll.on ? '足の向くままに、町を歩く' : '散策をおわる', 2600); });
+/** 画面を開いている・話している・猫をなでているあいだは、立ち止まる */
+const strollBusy = () => !!people.talking || controls.petting || !!document.querySelector('.modal:not(.hidden)');
 window.addEventListener('keydown', (e) => {
   if (e.target.closest?.('input, textarea, select')) return; // 日記を書いているあいだ（つまみ・選択肢を操作しているあいだも）は操作しない
   if (e.repeat || eyesClosed) return;
@@ -442,7 +469,7 @@ window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // ほかのボタンも、キーで押せる（ボタンの左上に小さく表示）。日記・図鑑などの画面を開いているときは、閉じるのが先
   const byKey = { Digit1: '[data-time="morning"]', Digit2: '[data-time="day"]', Digit3: '[data-time="evening"]', Digit4: '[data-time="night"]', Digit5: '#btn-flow',
-    KeyO: '#btn-out', KeyF: '#btn-event', KeyP: '#btn-photo', KeyL: '#btn-album', KeyJ: '#btn-diary', KeyZ: '#btn-zukan', KeyX: '#btn-eyes', KeyV: '#btn-sound' };
+    KeyR: '#btn-stroll', KeyO: '#btn-out', KeyF: '#btn-event', KeyP: '#btn-photo', KeyL: '#btn-album', KeyJ: '#btn-diary', KeyZ: '#btn-zukan', KeyX: '#btn-eyes', KeyV: '#btn-sound' };
   const sel = byKey[e.code];
   if (!sel || $('ui').classList.contains('hidden')) return;
   const btn = document.querySelector(sel);
@@ -777,6 +804,7 @@ function frame(fixedDt) {
   sun.position.copy(sun.target.position).addScaledVector(time.lightDir, sun.userData.dist);
   scene.fog.color.copy(p.horizon).lerp(p.mid, 0.2);
 
+  stroll.update(dt, strollBusy());
   walker.update(dt);
   updateRide(dt);
   if (mode === 'walk' || ride) town.cullDetails(camera.position);
@@ -922,7 +950,8 @@ function frame(fixedDt) {
       : a === 'talk' ? (people.talking ? (people.talking.i < people.talking.lines.length - 1 ? 'つづきを聞く' : 'またね') : `${nearPerson().label}に話しかける`)
       : { home: '家に入る', sit: 'ベンチに座る', stand: '立ちあがる', crouch: 'しゃがむ', rise: '立ちあがる' }[a] || '';
     renderActs(actions.slice(0, 3).map((a) => ({ id: a, label: label(a) })));
-    walkBtn.hidden = mode !== 'walk' || !!walker.seat || walker.crouching || !!ride;
+    walkBtn.hidden = mode !== 'walk' || !!walker.seat || walker.crouching || !!ride || stroll.on;
+    strollBtn.hidden = mode !== 'walk' || !!ride || ((!!walker.seat || walker.crouching) && !stroll.on);
     markTime();
     const sl = $('sky-label');
     if (!skyShown && time.hour > 17.6 && time.hour < 19) {
@@ -956,7 +985,7 @@ function frame(fixedDt) {
 function loop() { frame(); }
 if (CAPTURE) {
   $('title').style.display = 'none';
-  Object.assign(window, { THREE, scene, camera, time, cat, audio, boats, controls, renderer, town, walker, strays, people, PLACES, food, diary, enterTown, enterRoom, goHome, getCandles: () => candles, startRide, ROADS, pointAlong, getRide: () => ride, view, festivals });
+  Object.assign(window, { THREE, scene, camera, time, cat, audio, boats, controls, renderer, town, walker, strays, people, PLACES, food, diary, enterTown, enterRoom, goHome, getCandles: () => candles, startRide, ROADS, pointAlong, getRide: () => ride, view, festivals, stroll, setStroll });
   window.captureStep = (dt) => frame(dt);
   window.captureReady = true;
 } else {
